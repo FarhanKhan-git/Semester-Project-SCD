@@ -16,6 +16,7 @@ import datetime
 import random
 import string
 from pathlib import Path
+import re
  
 from bson import ObjectId
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
@@ -92,7 +93,11 @@ def register(body: RegisterBody):
     missing = password_problems(body.password)
     if missing:
         raise HTTPException(400, "Password must contain " + ", ".join(missing) + ".")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z .'-]+", body.name.strip()):
+        raise HTTPException(400, "Name must contain letters only (no numbers).")
     email = body.email.strip().lower()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}", email):
+        raise HTTPException(400, "Enter a valid email address, for example name@gmail.com.")
     if users.find_one({"email": email}):
         raise HTTPException(400, "An account with this email already exists.")
     result = users.insert_one({

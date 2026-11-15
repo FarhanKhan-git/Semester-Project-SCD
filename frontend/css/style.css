@@ -128,7 +128,7 @@ textarea { resize: vertical; min-height: 120px; }
 /* ---------- 5. App layout: sidebar + main area ---------- */
 .app { display: flex; min-height: 100vh; }
 .sidebar {
-  width: 240px; flex-shrink: 0; background: var(--ink); color: #fff;
+  width: 240px; flex-shrink: 0; background: var(--ink); color: #526aa7;
   display: flex; flex-direction: column; padding: 22px 16px;
   position: sticky; top: 0; height: 100vh;
 }
