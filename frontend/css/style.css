@@ -357,3 +357,112 @@ tbody tr:hover { background: #FAFBFE; }
 }
 .pw-toggle:hover { color: var(--ink); background: var(--bg); }
  
+/* =========================================================================
+   GLASS THEME v2  (soft frosted-glass look)
+   To REMOVE the effect, delete everything from this comment to the end of the file.
+   To make it stronger or weaker, change the numbers in the lines marked "TWEAK".
+   ========================================================================= */
+:root {
+  --glass: rgba(255, 255, 255, 0.45);            /* TWEAK: card transparency (0 = clear, 1 = solid white) */
+  --glass-border: rgba(255, 255, 255, 0.85);     /* TWEAK: bright edge of the glass */
+  --glass-shadow: 0 10px 36px rgba(27, 31, 59, 0.10);   /* TWEAK: softness of the shadow */
+  --glass-blur: blur(18px) saturate(160%);       /* TWEAK: how much the background is blurred */
+}
+
+/* Page background: soft light gradient with three large glowing shapes.
+   The glass cards blur these shapes, which is what creates the frosted look.
+   TWEAK: the last number in each rgba() is how strong a glow is (0.28, 0.20, 0.26). */
+body {
+  background: linear-gradient(135deg, #E4EAF4 0%, #F2F4F9 50%, #E3EDEF 100%);
+  background-attachment: fixed;
+}
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(600px 520px at 8% 10%,   rgba(42, 157, 143, 0.28), transparent 70%),
+    radial-gradient(620px 540px at 95% 20%,  rgba(27, 31, 59, 0.20),   transparent 70%),
+    radial-gradient(640px 520px at 60% 105%, rgba(242, 165, 65, 0.26), transparent 70%);
+}
+
+/* Glass surfaces: cards, number boxes, steps, features, questions */
+.card, .stat, .step, .feature, .role-card.light, .q-block, .transcript-box {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+.stat { transition: transform .2s, box-shadow .2s; }
+.stat:hover { transform: translateY(-2px); box-shadow: 0 14px 38px rgba(27, 31, 59, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.8); }
+
+/* Top navigation bar of the landing page: stays visible, frosted */
+.topnav {
+  position: sticky; top: 0; z-index: 20;
+  background: rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid var(--glass-border);
+}
+.hero, .footer { background: transparent; }
+.footer { border-top: 1px solid rgba(27, 31, 59, 0.07); }
+
+/* The exam preview card on the landing page: dark frosted glass */
+.preview {
+  background: rgba(27, 31, 59, 0.82);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 24px 60px rgba(27, 31, 59, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+.preview .listening { background: rgba(255, 255, 255, 0.08); }
+
+/* Left menu: dark navy glass, the glowing shapes show faintly through it */
+.sidebar {
+  background: rgba(27, 31, 59, 0.90);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 4px 0 28px rgba(27, 31, 59, 0.14);
+}
+.sidebar .menu a:hover { background: rgba(255, 255, 255, 0.07); }
+.sidebar .menu a.active { background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10); }
+.sidebar .user-box { border-top: 1px solid rgba(255, 255, 255, 0.10); }
+.sidebar .user-box button { border: 1px solid rgba(255, 255, 255, 0.20); }
+
+/* Login / register: dark side panel with a gentle gradient, glass form card */
+.auth-side { background: linear-gradient(160deg, #1B1F3B 0%, #262B52 100%); }
+.auth-form .card { background: rgba(255, 255, 255, 0.55); }
+.demo-box { background: rgba(255, 255, 255, 0.55); border: 1px solid rgba(27, 31, 59, 0.06); }
+.demo-box:empty { display: none; }   /* hide the box when it has no text */
+
+/* Exam room top bar */
+.exam-top { background: rgba(27, 31, 59, 0.92); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.progress { background: rgba(27, 31, 59, 0.08); }
+
+/* Form fields: lightly translucent with a soft focus glow */
+input[type="text"], input[type="email"], input[type="password"], input[type="number"], select, textarea {
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(27, 31, 59, 0.12);
+  transition: box-shadow .2s, border-color .2s;
+}
+input:focus, select:focus, textarea:focus {
+  outline: none; border-color: var(--amber); box-shadow: 0 0 0 3px rgba(242, 165, 65, 0.22);
+}
+.dropzone { background: rgba(255, 255, 255, 0.40); }
+
+/* Buttons: subtle depth and a small lift when hovered */
+.btn { transition: transform .15s, box-shadow .15s, background .15s; }
+.btn:hover { transform: translateY(-1px); }
+.btn-primary { background: linear-gradient(180deg, #262B52, #1B1F3B); box-shadow: 0 2px 10px rgba(27, 31, 59, 0.20); }
+.btn-accent { box-shadow: 0 2px 10px rgba(242, 165, 65, 0.30); }
+.btn-outline, .btn-danger {
+  background: rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+
+/* Tables: softer lines and a glassy row highlight */
+th, td { border-bottom-color: rgba(27, 31, 59, 0.07); }
+tbody tr:hover { background: rgba(255, 255, 255, 0.55); }
+
+/* Browsers without frosted-glass support get nearly solid white cards instead */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card, .stat, .step, .feature, .role-card.light, .q-block, .transcript-box, .topnav { background: rgba(255, 255, 255, 0.94); }
+  .sidebar, .preview { background: #1B1F3B; }
+}

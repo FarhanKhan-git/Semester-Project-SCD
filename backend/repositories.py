@@ -71,9 +71,38 @@ class UserRepository(BaseRepository):
     def list_newest_first(self):
         return list(self.collection.find().sort("created_at", -1))
 
+    def set_password(self, user_id, password_hash: str):
+        self.update(user_id, {"password": password_hash})
+
     def ensure_unique_email(self):
         """Ask MongoDB to refuse two users with the same email."""
         self.collection.create_index("email", unique=True)
+
+
+# ---------------------------------------------------------------------------
+# Password reset requests ("Forgot password")
+# ---------------------------------------------------------------------------
+class PasswordResetRepository(BaseRepository):
+    collection_name = "password_resets"
+
+    def replace_for_user(self, user_id, token_hash: str, expires_at, created_at):
+        """Keep only ONE reset request per user: delete the old one, save the new one."""
+        self.collection.delete_many({"user_id": user_id})
+        return self.insert({"user_id": user_id, "token_hash": token_hash,
+                            "expires_at": expires_at, "created_at": created_at})
+
+    def find_by_token_hash(self, token_hash: str):
+        return self.collection.find_one({"token_hash": token_hash})
+
+    def find_for_user(self, user_id):
+        return self.collection.find_one({"user_id": user_id})
+
+    def delete_for_user(self, user_id):
+        self.collection.delete_many({"user_id": user_id})
+
+    def ensure_auto_cleanup(self):
+        """MongoDB deletes expired requests by itself (TTL index)."""
+        self.collection.create_index("expires_at", expireAfterSeconds=0)
 
 
 # ---------------------------------------------------------------------------
@@ -177,6 +206,7 @@ user_repo = UserRepository()
 exam_repo = ExamRepository()
 chunk_repo = ChunkRepository()
 attempt_repo = AttemptRepository()
+reset_repo = PasswordResetRepository()
 
 
 def to_object_id(value: str):

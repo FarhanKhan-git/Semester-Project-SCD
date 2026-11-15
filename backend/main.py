@@ -26,7 +26,7 @@ MAP OF THIS FILE (search for these headings)
     1. Settings and small helpers
     2. Input validation helpers
     3. Startup (default admin account)
-    4. Accounts: register, login, me
+    4. Accounts: register, login, me, forgot password, reset password
     5. Exams (examiner)
     6. Attempts (student takes the exam)
     7. Admin
@@ -34,8 +34,10 @@ MAP OF THIS FILE (search for these headings)
 """
 
 import datetime
+import hashlib
 import random
 import re
+import secrets
 import string
 from pathlib import Path
 
@@ -47,13 +49,14 @@ from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
 import ingestion
+import mailer
 from ai_engine import get_engine
 from auth import (check_password, create_token, current_user, hash_password,
                   password_problems, require_role)
 from database import to_json
 from grader import grading_service
-from repositories import (attempt_repo, chunk_repo, exam_repo, to_object_id,
-                          user_repo)
+from repositories import (attempt_repo, chunk_repo, exam_repo, reset_repo,
+                          to_object_id, user_repo)
 
 app = FastAPI(title="VivaVoice API")
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
@@ -74,6 +77,10 @@ ALLOWED_EXTENSIONS = (".pdf", ".docx", ".txt")
 NAME_PATTERN = r"[A-Za-z][A-Za-z .'-]+"                                  # letters only
 EMAIL_PATTERN = r"[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}"   # name@site.com
 EXAM_CODE_PATTERN = r"VV-[A-Z0-9]{5}"                                    # VV-7K2QP
+
+# Forgot-password settings
+RESET_MINUTES = 15          # a reset link stops working after this many minutes
+RESET_COOLDOWN_SECONDS = 60 # one reset email per account per minute
 
 
 def now():
@@ -161,6 +168,12 @@ def prepare_database():
     # 3d. Exams left in "Processing" by a server restart can never finish
     exam_repo.mark_stuck_exams_failed()
 
+    # 3e. Let MongoDB delete expired password-reset requests by itself
+    try:
+        reset_repo.ensure_auto_cleanup()
+    except Exception as error:
+        print("[startup] Could not create the reset cleanup index:", error)
+
 
 # ===========================================================================
 # 4. ACCOUNTS: register, login, me
@@ -237,6 +250,85 @@ def login(body: LoginBody):
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     return public_user(user)
+
+
+# ---------------------------------------------------------------------------
+# Forgot password: 1) ask for a link  2) open the link and choose a new password
+#
+#   The server never stores the link itself. It stores only a SHA-256 hash of
+#   the secret token, so even someone who reads the database cannot use it.
+#   Each link works once and expires after RESET_MINUTES.
+# ---------------------------------------------------------------------------
+class ForgotBody(BaseModel):
+    email: str
+
+
+class ResetBody(BaseModel):
+    token: str
+    password: str
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@app.post("/api/forgot-password")
+def forgot_password(body: ForgotBody, request: Request):
+    email = clean_text(body.email, "Email", 254).lower()
+    if not re.fullmatch(EMAIL_PATTERN, email):
+        raise HTTPException(400, "Enter a valid email address, for example name@gmail.com.")
+
+    # The answer is ALWAYS the same, whether the email exists or not.
+    # Otherwise strangers could use this form to find out who is registered.
+    answer = {"ok": True, "message": "If this email is registered, a reset link has been sent. It is valid for "
+                                     f"{RESET_MINUTES} minutes."}
+
+    user = user_repo.find_by_email(email)
+    if not user:
+        return answer
+
+    # Limit: at most one email per account per minute
+    previous = reset_repo.find_for_user(user["_id"])
+    if previous and (now() - previous["created_at"]).total_seconds() < RESET_COOLDOWN_SECONDS:
+        return answer
+
+    # Create a random secret token and save only its hash
+    token = secrets.token_urlsafe(32)
+    reset_repo.replace_for_user(
+        user["_id"], hash_token(token),
+        expires_at=now() + datetime.timedelta(minutes=RESET_MINUTES), created_at=now())
+
+    # Build the link (it opens reset-password.html) and email it IN A BACKGROUND THREAD
+    link = f"{str(request.base_url).rstrip('/')}/reset-password.html?token={token}"
+    mailer.send_in_background(
+        user["email"],
+        "Reset your VivaVoice password",
+        f"Hello {user['name']},\n\n"
+        "We received a request to reset your VivaVoice password.\n"
+        f"Open this link within {RESET_MINUTES} minutes to choose a new password:\n\n"
+        f"{link}\n\n"
+        "If you did not ask for this, you can ignore this email. Your password stays the same.\n")
+    return answer
+
+
+@app.post("/api/reset-password")
+def reset_password(body: ResetBody):
+    # Find the request that belongs to this token
+    record = reset_repo.find_by_token_hash(hash_token(body.token.strip()))
+    if not record or record["expires_at"] < now():
+        raise HTTPException(400, "This reset link is invalid or has expired. Please request a new one.")
+
+    # The new password must follow the same rules as registration
+    missing = password_problems(body.password)
+    if missing:
+        raise HTTPException(400, "Password must contain " + ", ".join(missing) + ".")
+    if len(body.password) > 64:
+        raise HTTPException(400, "Password must be at most 64 characters.")
+
+    # Save the new password (as a hash) and make the link unusable
+    user_repo.set_password(record["user_id"], hash_password(body.password))
+    reset_repo.delete_for_user(record["user_id"])
+    return {"ok": True, "message": "Your password was changed. You can log in now."}
 
 
 # ===========================================================================

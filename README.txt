@@ -9,8 +9,10 @@ WHAT IS IN THIS FOLDER
 VivaVoice/
   frontend/                 All screens (plain HTML + CSS + a little JavaScript)
     index.html              Landing page
-    login.html              Log in
+    login.html              Log in (with a "Forgot password?" link)
     register.html           Create account (Student or Examiner)
+    forgot-password.html    Ask for a password reset link by email
+    reset-password.html     Choose a new password (opened from the email link)
     examiner-dashboard.html Examiner home: stats + list of exams
     create-exam.html        Upload document + exam settings
     exam-details.html       Exam code, settings, student attempts, publish/close/delete
@@ -19,16 +21,20 @@ VivaVoice/
     practice.html           Practice Mode: upload own report
     exam-room.html          The voice exam (question, mic, live transcript, timer)
     admin.html              Admin panel: users and system stats
-    css/style.css           One stylesheet for every page
+    css/style.css           One stylesheet for every page (glass theme is the last block)
     js/app.js               Shared helpers (talking to the server, menu, login)
     js/exam-room.js         Voice exam logic (Web Speech API)
  
   backend/                  Python server (FastAPI) + local MongoDB
-    main.py                 All API routes, and serves the frontend pages
-    database.py             Connection to local MongoDB (mongodb://localhost:27017)
+    main.py                 All API routes + input validation, serves the frontend pages
+    database.py             SINGLETON: the one connection to local MongoDB
+    repositories.py         REPOSITORY: all database commands (Users, Exams, Chunks, Attempts, Resets)
     auth.py                 Password hashing (bcrypt) and login tokens (JWT)
     documents.py            Reads PDF/DOCX/TXT and splits it into chunks (RAG step 1)
-    ai_engine.py            Question generation + grading (PLACEHOLDER, see below)
+    ai_engine.py            STRATEGY + FACTORY: question generation and grading engines
+    grader.py               THREADS: a pool of worker threads that grade answers
+    ingestion.py            THREADS: a background thread that processes uploaded documents
+    mailer.py               STRATEGY + FACTORY + THREAD: sends the password reset email
     requirements.txt        Python packages to install
  
   sample/
@@ -53,7 +59,9 @@ ONE-TIME SETUP (Windows)
  
 RUNNING THE PROJECT (every time)
 ---------------------------------------------------------------------
-1. Open a terminal inside the "backend" folder and run:
+1. (If you use a conda environment) activate it first:
+       conda activate <your-environment-name>
+   Then open a terminal inside the "backend" folder and run:
  
        python -m uvicorn main:app --reload
  
@@ -68,6 +76,33 @@ Default admin account (created automatically the first time):
        Password: Admin@123
  
  
+FORGOT PASSWORD
+---------------------------------------------------------------------
+Login page -> "Forgot password?" -> enter your email. The server creates a
+one-time link that expires after 15 minutes.
+ - DEMO MODE (default, no setup): the email is printed in the terminal
+   where uvicorn is running and saved in backend/outbox/. Copy the link
+   from there into the browser.
+ - REAL EMAIL (optional, Gmail): create a Gmail "App password", then set
+   these BEFORE starting uvicorn (PowerShell):
+       $env:MAIL_MODE="smtp"
+       $env:SMTP_USER="yourname@gmail.com"
+       $env:SMTP_PASSWORD="your16letterapppassword"
+   (Anaconda Prompt: use  set MAIL_MODE=smtp  and so on.)
+
+
+DESIGN PATTERNS AND THREADS (for your viva)
+---------------------------------------------------------------------
+Singleton   database.py       one MongoDB connection for the whole server
+Repository  repositories.py   database commands hidden behind simple methods
+Strategy    ai_engine.py      KeywordEngine / GeminiEngine are interchangeable
+Factory     ai_engine.py      AIEngineFactory builds the engine from a name
+Facade      js/app.js         api() hides fetch, tokens and errors
+Threads     ingestion.py      document processing in a background Thread
+            grader.py         answers graded by a ThreadPoolExecutor (4 workers)
+            mailer.py         reset emails sent in a background thread
+
+
 DEMO STEPS (good for showing your teacher)
 ---------------------------------------------------------------------
 1. Register as an Examiner -> Create Exam -> upload
@@ -87,8 +122,9 @@ DEMO STEPS (good for showing your teacher)
 SEEING THE DATA IN MONGODB
 ---------------------------------------------------------------------
 Open MongoDB Compass -> connect to mongodb://localhost:27017
--> open the "vivavoice" database. It has 4 collections:
+-> open the "vivavoice" database. It has these collections:
    users      examiners, students and the admin (passwords are hashed)
+   password_resets   (created automatically) one-time reset links, stored as hashes
    exams      exam settings, exam code, document name
    chunks     the document split into small sections (RAG)
    attempts   each student's questions, answers, scores and flags
@@ -97,11 +133,14 @@ Open MongoDB Compass -> connect to mongodb://localhost:27017
 IMPORTANT NOTES
 ---------------------------------------------------------------------
 - AI PLACEHOLDER: backend/ai_engine.py currently makes questions and
-  grades answers with simple keyword rules, so the full system works
-  offline. In the next phase the two functions in that file
-  (generate_question and grade_answer) will be replaced with Gemini API
-  calls, and chunks will get embeddings for vector search. No other file
-  needs to change.
+  grades answers with simple keyword rules (KeywordEngine), so the full
+  system works offline. In the next phase the two methods of GeminiEngine
+  (generate_question and grade_answer) will call the Gemini API, and
+  chunks will get embeddings for vector search. No other file needs to
+  change.
+- YOUR EXISTING DATA: the users and exams are stored in MongoDB on your
+  laptop, not in this folder, so replacing the project folder does not
+  delete them.
 - VOICE: speech-to-text uses the browser's built-in Web Speech API. It
   works in Chrome and Edge and needs an internet connection. Text-to-speech
   works in all modern browsers.
