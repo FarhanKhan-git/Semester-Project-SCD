@@ -41,9 +41,11 @@
 
   <script src="js/app.js"></script>
   <script>
+    // ---------- 1. Page set-up ----------
     const me = requireLogin("admin");
     buildSidebar("admin.html");
 
+    // ---------- 2. Numbers and the list of all users ----------
     async function loadOverview() {
       const data = await api("/api/admin/overview");
       document.getElementById("statExaminers").textContent = data.examiners;
@@ -63,6 +65,7 @@
         </tr>`).join("");
     }
 
+    // ---------- 3. Remove a user (the admin cannot remove themselves) ----------
     async function removeUser(id) {
       if (!confirm("Remove this user? They will no longer be able to log in.")) return;
       try {

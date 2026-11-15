@@ -80,6 +80,7 @@
       special: (p) => /[^A-Za-z0-9\s]/.test(p),
     };
  
+    // Turns each rule in the checklist green when it is met. Returns true if all are met.
     function checkPassword() {
       const password = document.getElementById("password").value;
       let allMet = true;
@@ -91,8 +92,11 @@
       return allMet;
     }
  
+    // Update the checklist while the user types
     document.getElementById("password").addEventListener("input", checkPassword);
  
+    // ---------- Check name, email and password, then create the account ----------
+    // The server repeats every check, so the rules cannot be skipped.
     document.getElementById("registerForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!checkPassword()) {

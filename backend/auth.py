@@ -13,8 +13,12 @@ import jwt
 from bson import ObjectId
 from fastapi import Header, HTTPException
  
-from database import users
+from repositories import user_repo
  
+# ---------- Settings ----------
+# SECRET_KEY: private text used to sign login tokens. Only the server knows it,
+#             so nobody can fake a token. Move it to a .env file before a real launch.
+# TOKEN_HOURS: how long a login stays valid (12 hours, then log in again).
 SECRET_KEY = "change-this-secret-key-before-deployment"
 TOKEN_HOURS = 12
  
@@ -35,14 +39,17 @@ def password_problems(password: str):
  
  
 def hash_password(password: str) -> str:
+    """Turn a password into a bcrypt hash (a random salt is added automatically)."""
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
  
  
 def check_password(password: str, hashed: str) -> bool:
+    """True if the typed password matches the saved hash."""
     return bcrypt.checkpw(password.encode(), hashed.encode())
  
  
 def create_token(user_id: str, role: str) -> str:
+    """Create the JWT login token that the browser keeps after login."""
     payload = {
         "user_id": user_id,
         "role": role,
@@ -61,12 +68,13 @@ def current_user(authorization: str = Header(default="")):
         data = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
     except jwt.PyJWTError:
         raise HTTPException(401, "Your session has expired. Please log in again.")
-    user = users.find_one({"_id": ObjectId(data["user_id"])})
+    user = user_repo.find_by_id(ObjectId(data["user_id"]))
     if not user:
         raise HTTPException(401, "User not found.")
     return user
  
  
 def require_role(user, *roles):
+    """Stop the request unless the user has one of the allowed roles."""
     if user["role"] not in roles:
         raise HTTPException(403, "You do not have permission for this page.")

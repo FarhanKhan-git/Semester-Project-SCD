@@ -46,10 +46,13 @@
 
   <script src="js/app.js"></script>
   <script>
+    // ---------- 1. Page set-up (any logged-in role may open this page) ----------
     const user = requireLogin();
     buildSidebar(user.role === "student" ? "student-dashboard.html" : "");
     const attemptId = new URLSearchParams(window.location.search).get("id");
 
+    // ---------- 2. Load the result and draw every question ----------
+    // A student sees it only after the examiner publishes the results.
     async function loadResult() {
       const r = await api("/api/attempts/" + attemptId);
       document.getElementById("title").textContent = r.exam_title;
@@ -117,6 +120,7 @@
       }).join("");
     }
 
+    // ---------- 3. Examiner changes the score of one answer (0 to 10) ----------
     async function override(number) {
       const score = parseInt(document.getElementById("ov" + number).value);
       try {

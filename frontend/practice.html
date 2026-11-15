@@ -70,14 +70,18 @@
 
   <script src="js/app.js"></script>
   <script>
+    // ---------- 1. Page set-up ----------
     requireLogin("student");
     buildSidebar("practice.html");
 
+    // ---------- 2. Show the chosen file name ----------
     document.getElementById("file").addEventListener("change", (event) => {
       const file = event.target.files[0];
       document.getElementById("fileName").textContent = file ? file.name : "";
     });
 
+    // ---------- 3. Upload the document and start the practice viva ----------
+    // The server reads the document first, then opens the exam room.
     document.getElementById("practiceForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       const button = document.getElementById("startBtn");

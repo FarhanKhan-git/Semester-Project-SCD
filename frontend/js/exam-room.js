@@ -7,11 +7,16 @@
 
    Flow for each question:
      show question -> speak it -> start listening + timer -> submit -> next
+
+   MAP OF THIS FILE: 1 Variables | 2 Speech recognition set-up | 3 Load the exam |
+   4 Screens (start / show question) | 5 Text-to-speech | 6 Speech-to-text |
+   7 Typing fallback | 8 Timer | 9 Submit and finish | 10 Integrity (tab switch)
    ========================================================================= */
 
 requireLogin("student");
 const attemptId = new URLSearchParams(window.location.search).get("id");
 
+// ---------- 1. Variables that change while the exam runs ----------
 let exam = null;              // data from the server
 let current = 0;              // index of the current question
 let secondsLeft = 0;
@@ -20,7 +25,7 @@ let reRecordsLeft = 1;
 let typingMode = false;
 let examRunning = false;
 
-// ---------- Speech recognition setup ----------
+// ---------- 2. Speech recognition setup ----------
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognizer = null;
 let listening = false;
@@ -61,7 +66,7 @@ function safeStart() {
   try { recognizer.start(); } catch (error) { /* already running */ }
 }
 
-// ---------- Load the exam ----------
+// ---------- 3. Load the exam ----------
 async function loadExam() {
   exam = await api(`/api/attempts/${attemptId}/exam-room`);
   if (exam.status !== "In Progress") {
@@ -78,7 +83,7 @@ async function loadExam() {
   if (current === -1) current = exam.questions.length;
 }
 
-// ---------- Screens ----------
+// ---------- 4. Screens ----------
 async function startExam() {
   // Ask for microphone permission once at the start
   if (SpeechRecognition && navigator.mediaDevices) {
@@ -127,7 +132,7 @@ function showQuestion() {
   });
 }
 
-// ---------- Text-to-speech ----------
+// ---------- 5. Text-to-speech ----------
 function speakQuestion(afterSpeaking) {
   stopListening();
   window.speechSynthesis.cancel();
@@ -139,7 +144,7 @@ function speakQuestion(afterSpeaking) {
   window.speechSynthesis.speak(speech);
 }
 
-// ---------- Speech-to-text ----------
+// ---------- 6. Speech-to-text ----------
 function startListening() {
   if (!recognizer || listening) return;
   listening = true;
@@ -184,7 +189,7 @@ function reRecord() {
   }
 }
 
-// ---------- Typing fallback ----------
+// ---------- 7. Typing fallback ----------
 function switchMode() {
   typingMode = !typingMode;
   document.getElementById("voiceArea").classList.toggle("hidden", typingMode);
@@ -200,7 +205,7 @@ function switchMode() {
   }
 }
 
-// ---------- Timer ----------
+// ---------- 8. Timer (time per answer is set by the examiner) ----------
 function startTimer() {
   clearInterval(timerId);
   secondsLeft = exam.time_per_answer;
@@ -220,7 +225,7 @@ function updateTimer() {
   timer.classList.toggle("low", secondsLeft <= 15);
 }
 
-// ---------- Submit ----------
+// ---------- 9. Submit one answer; the server grades it in a worker thread ----------
 async function submitAnswer() {
   clearInterval(timerId);
   stopListening();
@@ -247,10 +252,14 @@ async function submitAnswer() {
   button.disabled = false;
 }
 
+// Called after the last answer. The server waits for its grading threads to
+// finish before it replies, so we show a short "grading" message meanwhile.
 async function finishExam() {
   examRunning = false;
   clearInterval(timerId);
   stopListening();
+  document.getElementById("qNumber").textContent = "Finishing";
+  document.getElementById("qText").textContent = "Grading your answers, please wait...";
   await api(`/api/attempts/${attemptId}/finish`, { method: "POST" });
   document.getElementById("progressBar").style.width = "100%";
   document.getElementById("questionScreen").classList.add("hidden");
@@ -259,7 +268,7 @@ async function finishExam() {
   document.getElementById("resultLink").href = "result.html?id=" + attemptId;
 }
 
-// ---------- Integrity: record when the student leaves the exam tab ----------
+// ---------- 10. Integrity: record when the student leaves the exam tab ----------
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && examRunning) {
     api(`/api/attempts/${attemptId}/flag`, { method: "POST", body: { type: "tab_switch" } });

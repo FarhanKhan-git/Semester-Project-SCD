@@ -81,7 +81,7 @@
             <h2>Exam created</h2>
             <p class="muted">Share this code with your students:</p>
             <div class="mt-16"><button class="code-chip" id="newCode" style="font-size:22px; padding:10px 18px;"></button></div>
-            <p class="small muted mt-16" id="chunkInfo"></p>
+            <p class="small muted mt-16" id="chunkInfo">Processing your document in the background...</p>
             <div class="actions mt-24" style="justify-content:center;">
               <a class="btn btn-primary" id="viewLink" href="#">View exam</a>
               <a class="btn btn-outline" href="create-exam.html">Create another</a>
@@ -112,20 +112,61 @@
 
   <script src="js/app.js"></script>
   <script>
+    // ---------- 1. Page set-up ----------
     requireLogin("examiner");
     buildSidebar("create-exam.html");
 
-    // Show the chosen file name inside the upload box
+    // ---------- 2. Show the chosen file name inside the upload box ----------
     document.getElementById("file").addEventListener("change", (event) => {
       const file = event.target.files[0];
       document.getElementById("fileName").textContent = file ? file.name : "";
     });
 
+    // ---------- 3. Check the form in the browser (the server checks it again) ----------
+    // Returns an error message, or "" when everything is fine.
+    function checkForm() {
+      const file = document.getElementById("file").files[0];
+      const title = document.getElementById("title").value.trim();
+      const count = Number(document.getElementById("numQuestions").value);
+      if (!file) return "Please choose a document.";
+      if (!/\.(pdf|docx|txt)$/i.test(file.name)) return "Only PDF, DOCX or TXT files are allowed.";
+      if (file.size > 20 * 1024 * 1024) return "The file is larger than 20 MB.";
+      if (!title) return "Exam title cannot be empty.";
+      if (title.length > 100) return "Exam title must be at most 100 characters.";
+      if (!Number.isInteger(count) || count < 3 || count > 15) return "Number of questions must be a whole number from 3 to 15.";
+      return "";
+    }
+
+    // ---------- 4. After the exam is created, the server processes the document
+    // in a BACKGROUND THREAD. We ask the server every 2 seconds if it is finished. ----------
+    function waitForProcessing(examId) {
+      const info = document.getElementById("chunkInfo");
+      const timer = setInterval(async () => {
+        try {
+          const exam = await api("/api/exams/" + examId);
+          if (exam.status === "Processing") return;          // not finished yet
+          clearInterval(timer);
+          info.textContent = exam.status === "Active"
+            ? `${exam.word_count} words processed into ${exam.chunk_count} sections. The exam is ready.`
+            : "Processing failed: " + exam.error;
+        } catch (error) {
+          clearInterval(timer);
+          info.textContent = error.message;
+        }
+      }, 2000);
+    }
+
+    // ---------- 5. Send the form to the server ----------
     document.getElementById("examForm").addEventListener("submit", async (event) => {
       event.preventDefault();
+      const problem = checkForm();
+      if (problem) {
+        showMessage("message", problem);
+        return;
+      }
       const button = document.getElementById("submitBtn");
       button.disabled = true;
-      button.textContent = "Processing document...";
+      button.textContent = "Uploading document...";
 
       // FormData is used because we are sending a file
       const form = new FormData();
@@ -143,9 +184,8 @@
         document.getElementById("successBox").classList.remove("hidden");
         document.getElementById("newCode").textContent = exam.code;
         document.getElementById("newCode").onclick = () => copyCode(exam.code);
-        document.getElementById("chunkInfo").textContent =
-          `${exam.word_count} words processed into ${exam.chunk_count} sections.`;
         document.getElementById("viewLink").href = "exam-details.html?id=" + exam.id;
+        waitForProcessing(exam.id);   // the document is now being processed in the background
       } catch (error) {
         showMessage("message", error.message);
         button.disabled = false;

@@ -1,174 +1,278 @@
 """
 main.py
 The VivaVoice server (Python + FastAPI).
- 
+
 It does two jobs:
   1. Serves the HTML/CSS pages from the "frontend" folder.
   2. Provides an API (/api/...) that the pages call to read and save data
      in the local MongoDB database.
- 
+
 Run it from inside the backend folder:
     uvicorn main:app --reload
 Then open http://localhost:8000 in Chrome.
+
+HOW THE BACKEND FILES WORK TOGETHER
+-----------------------------------
+    main.py          -> the routes (this file): receives requests, checks the input
+    auth.py          -> passwords (bcrypt) and login tokens (JWT)
+    repositories.py  -> ALL database commands (Repository pattern)
+    database.py      -> the one MongoDB connection (Singleton pattern)
+    ai_engine.py     -> question generation and grading (Strategy + Factory patterns)
+    grader.py        -> grades answers in worker threads (Threads)
+    ingestion.py     -> processes uploaded documents in a background thread (Threads)
+    documents.py     -> reads PDF/DOCX/TXT files and splits them into chunks
+
+MAP OF THIS FILE (search for these headings)
+    1. Settings and small helpers
+    2. Input validation helpers
+    3. Startup (default admin account)
+    4. Accounts: register, login, me
+    5. Exams (examiner)
+    6. Attempts (student takes the exam)
+    7. Admin
+    8. Serving the web pages
 """
- 
+
 import datetime
 import random
+import re
 import string
 from pathlib import Path
-import re
- 
-from bson import ObjectId
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
- 
-import ai_engine
-import documents
+from pymongo.errors import DuplicateKeyError
+
+import ingestion
+from ai_engine import get_engine
 from auth import (check_password, create_token, current_user, hash_password,
                   password_problems, require_role)
-from database import attempts, chunks, exams, to_json, users
- 
+from database import to_json
+from grader import grading_service
+from repositories import (attempt_repo, chunk_repo, exam_repo, to_object_id,
+                          user_repo)
+
 app = FastAPI(title="VivaVoice API")
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
- 
- 
+
+
+# ===========================================================================
+# 1. SETTINGS AND SMALL HELPERS
+# ===========================================================================
+# Limits used by the validation below. Change a number here to change the rule.
+MIN_QUESTIONS, MAX_QUESTIONS = 3, 15          # questions per exam
+MIN_SECONDS, MAX_SECONDS = 15, 600            # time allowed per answer
+MAX_FILE_MB = 20                              # largest upload
+MAX_ANSWER_CHARS = 5000                       # longest answer text
+DIFFICULTIES = ("Easy", "Medium", "Hard")
+ALLOWED_EXTENSIONS = (".pdf", ".docx", ".txt")
+
+# Regular expressions (patterns) for text checks
+NAME_PATTERN = r"[A-Za-z][A-Za-z .'-]+"                                  # letters only
+EMAIL_PATTERN = r"[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}"   # name@site.com
+EXAM_CODE_PATTERN = r"VV-[A-Z0-9]{5}"                                    # VV-7K2QP
+
+
 def now():
+    """Current time (UTC) used for created_at / started_at."""
     return datetime.datetime.utcnow()
- 
- 
+
+
 def oid(value: str):
-    try:
-        return ObjectId(value)
-    except Exception:
+    """Convert the id text from the browser into a MongoDB id, or answer 404."""
+    object_id = to_object_id(value)
+    if object_id is None:
         raise HTTPException(404, "Not found.")
- 
- 
-# ---------------------------------------------------------------------------
-# Default admin account (created the first time the server starts)
-# ---------------------------------------------------------------------------
+    return object_id
+
+
+# ===========================================================================
+# 2. INPUT VALIDATION HELPERS
+# ===========================================================================
+@app.exception_handler(RequestValidationError)
+async def friendly_validation_error(request: Request, error: RequestValidationError):
+    """FastAPI normally sends a long technical error when a value has the wrong
+    type (for example letters in a number field). Send a short message instead,
+    in the same {"detail": "..."} shape the pages already know how to show."""
+    fields = ", ".join(str(e["loc"][-1]) for e in error.errors())
+    return JSONResponse(status_code=400, content={"detail": f"Please check these fields: {fields}."})
+
+
+def clean_text(value: str, label: str, max_length: int = 100, required: bool = True) -> str:
+    """Trim spaces and make sure a text field is not empty or too long."""
+    value = (value or "").strip()
+    if required and not value:
+        raise HTTPException(400, f"{label} cannot be empty.")
+    if len(value) > max_length:
+        raise HTTPException(400, f"{label} must be at most {max_length} characters.")
+    return value
+
+
+def check_number_range(value: int, label: str, low: int, high: int) -> int:
+    """Make sure a number is inside the allowed range."""
+    if not low <= value <= high:
+        raise HTTPException(400, f"{label} must be between {low} and {high}.")
+    return value
+
+
+def check_difficulty(difficulty: str) -> str:
+    if difficulty not in DIFFICULTIES:
+        raise HTTPException(400, "Difficulty must be Easy, Medium or Hard.")
+    return difficulty
+
+
+def check_file_type(file_name: str):
+    if not (file_name or "").lower().endswith(ALLOWED_EXTENSIONS):
+        raise HTTPException(400, "Only PDF, DOCX or TXT files are allowed.")
+
+
+# ===========================================================================
+# 3. STARTUP (runs once when the server starts)
+# ===========================================================================
 @app.on_event("startup")
-def create_default_admin():
+def prepare_database():
+    # 3a. Check that MongoDB is running
     try:
-        admin = users.find_one({"role": "admin"})
+        admin = user_repo.find_admin()
     except Exception:
         print("\n*** Cannot connect to MongoDB at mongodb://localhost:27017 ***")
         print("*** Start the MongoDB service on your laptop, then run the server again. ***\n")
         raise
+
+    # 3b. Create the default admin account the very first time
     if not admin:
-        users.insert_one({
+        user_repo.insert({
             "name": "System Admin",
             "email": "admin@vivavoice.local",
             "password": hash_password("Admin@123"),
             "role": "admin",
             "created_at": now(),
         })
- 
- 
-# ---------------------------------------------------------------------------
-# Accounts
-# ---------------------------------------------------------------------------
+
+    # 3c. Two accounts can never share one email (MongoDB enforces it)
+    try:
+        user_repo.ensure_unique_email()
+    except Exception as error:
+        print("[startup] Could not create the unique email index:", error)
+
+    # 3d. Exams left in "Processing" by a server restart can never finish
+    exam_repo.mark_stuck_exams_failed()
+
+
+# ===========================================================================
+# 4. ACCOUNTS: register, login, me
+# ===========================================================================
 class RegisterBody(BaseModel):
     name: str
     email: str
     password: str
     role: str  # "examiner" or "student"
- 
- 
+
+
 class LoginBody(BaseModel):
     email: str
     password: str
- 
- 
+
+
 def public_user(user):
+    """A user as sent to the browser (the password hash is removed)."""
     user = to_json(user)
     user.pop("password", None)
     return user
- 
- 
+
+
 @app.post("/api/register")
 def register(body: RegisterBody):
+    # --- validate every field before touching the database ---
     if body.role not in ("examiner", "student"):
         raise HTTPException(400, "Role must be examiner or student.")
+
+    name = clean_text(body.name, "Name", 60)
+    if not re.fullmatch(NAME_PATTERN, name):
+        raise HTTPException(400, "Name must contain letters only (no numbers).")
+
+    email = clean_text(body.email, "Email", 254).lower()
+    if not re.fullmatch(EMAIL_PATTERN, email):
+        raise HTTPException(400, "Enter a valid email address, for example name@gmail.com.")
+
     missing = password_problems(body.password)
     if missing:
         raise HTTPException(400, "Password must contain " + ", ".join(missing) + ".")
-    if not re.fullmatch(r"[A-Za-z][A-Za-z .'-]+", body.name.strip()):
-        raise HTTPException(400, "Name must contain letters only (no numbers).")
-    email = body.email.strip().lower()
-    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}", email):
-        raise HTTPException(400, "Enter a valid email address, for example name@gmail.com.")
-    if users.find_one({"email": email}):
+    if len(body.password) > 64:
+        raise HTTPException(400, "Password must be at most 64 characters.")
+
+    if user_repo.find_by_email(email):
         raise HTTPException(400, "An account with this email already exists.")
-    result = users.insert_one({
-        "name": body.name.strip(),
-        "email": email,
-        "password": hash_password(body.password),
-        "role": body.role,
-        "created_at": now(),
-    })
-    user = users.find_one({"_id": result.inserted_id})
+
+    # --- save the new user (the password is saved as a hash, never as text) ---
+    try:
+        user_id = user_repo.insert({
+            "name": name,
+            "email": email,
+            "password": hash_password(body.password),
+            "role": body.role,
+            "created_at": now(),
+        })
+    except DuplicateKeyError:
+        # Two people registered the same email at the same moment
+        raise HTTPException(400, "An account with this email already exists.")
+
+    user = user_repo.find_by_id(user_id)
     return {"token": create_token(str(user["_id"]), user["role"]), "user": public_user(user)}
- 
- 
+
+
 @app.post("/api/login")
 def login(body: LoginBody):
-    user = users.find_one({"email": body.email.strip().lower()})
-    if not user or not check_password(body.password, user["password"]):
+    user = user_repo.find_by_email(body.email.strip().lower())
+    # The same message is used for "no such email" and "wrong password" on purpose,
+    # so nobody can find out which emails are registered.
+    if not user or len(body.password) > 64 or not check_password(body.password, user["password"]):
         raise HTTPException(400, "Incorrect email or password.")
     return {"token": create_token(str(user["_id"]), user["role"]), "user": public_user(user)}
- 
- 
+
+
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     return public_user(user)
- 
- 
-# ---------------------------------------------------------------------------
-# Exams (examiner)
-# ---------------------------------------------------------------------------
+
+
+# ===========================================================================
+# 5. EXAMS (created by the examiner)
+# ===========================================================================
 def new_exam_code():
+    """Make a random code such as VV-7K2QP that no other exam is using."""
     while True:
         code = "VV-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=5))
-        if not exams.find_one({"code": code}):
+        if not exam_repo.find_by_code(code):
             return code
- 
- 
-def save_exam_with_document(owner, title, course, num_questions, difficulty,
-                            time_per_answer, file_name, file_bytes, practice=False):
-    """Shared by 'Create Exam' and 'Practice Mode'."""
-    try:
-        text = documents.extract_text(file_name, file_bytes)
-    except ValueError as error:
-        raise HTTPException(400, str(error))
-    pieces = documents.split_into_chunks(text)
-    if len(pieces) < 3:
-        raise HTTPException(400, "The document is too short. Please upload a document with more text.")
- 
-    exam_id = exams.insert_one({
+
+
+def create_exam_record(owner, title, course, num_questions, difficulty,
+                       time_per_answer, file_name, practice=False):
+    """Save the exam settings. The status is "Processing" until the document
+    has been read and split into chunks (see ingestion.py)."""
+    return exam_repo.insert({
         "title": title,
         "course": course,
         "owner_id": owner["_id"],
         "owner_name": owner["name"],
         "code": new_exam_code(),
-        "num_questions": min(num_questions, len(pieces)),
+        "num_questions": num_questions,    # corrected later if the document is short
         "difficulty": difficulty,
         "time_per_answer": time_per_answer,
         "file_name": file_name,
-        "word_count": len(text.split()),
-        "chunk_count": len(pieces),
-        "status": "Active",
-        "published": practice,   # practice results are visible immediately
+        "word_count": 0,                   # filled in by the background thread
+        "chunk_count": 0,
+        "status": "Processing",
+        "published": practice,             # practice results are visible immediately
         "practice": practice,
         "created_at": now(),
-    }).inserted_id
- 
-    chunks.insert_many([
-        {"exam_id": exam_id, "index": i, "text": piece} for i, piece in enumerate(pieces)
-    ])
-    return exam_id
- 
- 
+    })
+
+
 @app.post("/api/exams")
 async def create_exam(
     title: str = Form(...),
@@ -180,68 +284,87 @@ async def create_exam(
     user=Depends(current_user),
 ):
     require_role(user, "examiner")
+
+    # --- validate the form ---
+    title = clean_text(title, "Exam title", 100)
+    course = clean_text(course, "Course", 100, required=False)
+    check_number_range(num_questions, "Number of questions", MIN_QUESTIONS, MAX_QUESTIONS)
+    check_number_range(time_per_answer, "Time per answer (seconds)", MIN_SECONDS, MAX_SECONDS)
+    check_difficulty(difficulty)
+    check_file_type(file.filename)
+
+    # --- validate the file ---
     data = await file.read()
-    if len(data) > 20 * 1024 * 1024:
-        raise HTTPException(400, "File is larger than 20 MB.")
-    exam_id = save_exam_with_document(user, title, course, num_questions, difficulty,
-                                      time_per_answer, file.filename, data)
-    return to_json(exams.find_one({"_id": exam_id}))
- 
- 
+    if not data:
+        raise HTTPException(400, "The uploaded file is empty.")
+    if len(data) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(400, f"File is larger than {MAX_FILE_MB} MB.")
+
+    # --- save the exam, then process the document in a BACKGROUND THREAD ---
+    exam_id = create_exam_record(user, title, course, num_questions, difficulty,
+                                 time_per_answer, file.filename)
+    ingestion.start_in_background(exam_id, file.filename, data, num_questions)
+
+    # The browser gets this answer immediately and then checks the status
+    # again every 2 seconds until it changes from "Processing" to "Active".
+    return to_json(exam_repo.find_by_id(exam_id))
+
+
 @app.get("/api/exams")
 def my_exams(user=Depends(current_user)):
+    """The examiner's exams (shown on the dashboard)."""
     require_role(user, "examiner")
     result = []
-    for exam in exams.find({"owner_id": user["_id"], "practice": False}).sort("created_at", -1):
+    for exam in exam_repo.list_for_owner(user["_id"]):
         item = to_json(exam)
-        item["attempt_count"] = attempts.count_documents({"exam_id": exam["_id"]})
+        item["attempt_count"] = attempt_repo.count_for_exam(exam["_id"])
         result.append(item)
     return result
- 
- 
+
+
 @app.get("/api/exams/{exam_id}")
 def exam_details(exam_id: str, user=Depends(current_user)):
-    exam = exams.find_one({"_id": oid(exam_id)})
+    """One exam with all of its attempts (the examiner's detail page)."""
+    exam = exam_repo.find_by_id(oid(exam_id))
     if not exam or (exam["owner_id"] != user["_id"] and user["role"] != "admin"):
         raise HTTPException(404, "Exam not found.")
     item = to_json(exam)
-    item["attempts"] = [
-        summary(a) for a in attempts.find({"exam_id": exam["_id"]}).sort("started_at", -1)
-    ]
+    item["attempts"] = [summary(a) for a in attempt_repo.list_for_exam(exam["_id"])]
     return item
- 
- 
+
+
 @app.post("/api/exams/{exam_id}/publish")
 def publish_results(exam_id: str, user=Depends(current_user)):
+    """Let students see their scores."""
     require_role(user, "examiner")
-    exams.update_one({"_id": oid(exam_id), "owner_id": user["_id"]},
-                     {"$set": {"published": True}})
+    exam_repo.owner_update(oid(exam_id), user["_id"], {"published": True})
     return {"ok": True}
- 
- 
+
+
 @app.post("/api/exams/{exam_id}/close")
 def close_exam(exam_id: str, user=Depends(current_user)):
+    """Stop new students from joining."""
     require_role(user, "examiner")
-    exams.update_one({"_id": oid(exam_id), "owner_id": user["_id"]},
-                     {"$set": {"status": "Closed"}})
+    exam_repo.owner_update(oid(exam_id), user["_id"], {"status": "Closed"})
     return {"ok": True}
- 
- 
+
+
 @app.delete("/api/exams/{exam_id}")
 def delete_exam(exam_id: str, user=Depends(current_user)):
+    """Delete the exam together with its chunks and all student attempts."""
     require_role(user, "examiner", "admin")
-    exam = exams.find_one({"_id": oid(exam_id)})
+    exam = exam_repo.find_by_id(oid(exam_id))
     if not exam or (exam["owner_id"] != user["_id"] and user["role"] != "admin"):
         raise HTTPException(404, "Exam not found.")
-    chunks.delete_many({"exam_id": exam["_id"]})
-    attempts.delete_many({"exam_id": exam["_id"]})
-    exams.delete_one({"_id": exam["_id"]})
+    chunk_repo.delete_for_exam(exam["_id"])
+    attempt_repo.delete_for_exam(exam["_id"])
+    exam_repo.delete(exam["_id"])
     return {"ok": True}
- 
- 
-# ---------------------------------------------------------------------------
-# Attempts (student takes the exam)
-# ---------------------------------------------------------------------------
+
+
+# ===========================================================================
+# 6. ATTEMPTS (a student takes the exam)
+# ===========================================================================
 def summary(attempt):
     """Short version of an attempt, used in tables."""
     answered = [q for q in attempt["questions"] if q.get("answer") is not None]
@@ -258,12 +381,16 @@ def summary(attempt):
         "started_at": attempt["started_at"].isoformat(),
         "practice": attempt.get("practice", False),
     }
- 
- 
+
+
 def start_attempt_for(exam, student):
+    """Create the student's personal copy of the exam with random questions."""
     # Pick different random chunks for every student (fairness + anti-cheating)
-    all_chunks = list(chunks.find({"exam_id": exam["_id"]}))
-    picked = random.sample(all_chunks, exam["num_questions"])
+    all_chunks = chunk_repo.list_for_exam(exam["_id"])
+    picked = random.sample(all_chunks, min(exam["num_questions"], len(all_chunks)))
+
+    # Ask the AI engine (Strategy pattern) for one question per chunk
+    engine = get_engine()
     questions = []
     for i, c in enumerate(picked):
         asked = [q["question"] for q in questions]   # avoid repeating a topic
@@ -271,11 +398,11 @@ def start_attempt_for(exam, student):
             "number": i + 1,
             "chunk_index": c["index"],
             "source": c["text"],
-            "question": ai_engine.generate_question(c["text"], exam["difficulty"], asked),
+            "question": engine.generate_question(c["text"], exam["difficulty"], asked),
             "answer": None,
         })
- 
-    attempt_id = attempts.insert_one({
+
+    attempt_id = attempt_repo.insert({
         "exam_id": exam["_id"],
         "exam_title": exam["title"],
         "student_id": student["_id"],
@@ -285,27 +412,35 @@ def start_attempt_for(exam, student):
         "status": "In Progress",
         "practice": exam.get("practice", False),
         "started_at": now(),
-    }).inserted_id
+    })
     return str(attempt_id)
- 
- 
+
+
 class JoinBody(BaseModel):
     code: str
- 
- 
+
+
 @app.post("/api/attempts/start")
 def start_attempt(body: JoinBody, user=Depends(current_user)):
+    """A student joins an exam with the code from the examiner."""
     require_role(user, "student")
-    exam = exams.find_one({"code": body.code.strip().upper(), "practice": False})
+
+    code = body.code.strip().upper()
+    if not re.fullmatch(EXAM_CODE_PATTERN, code):
+        raise HTTPException(400, "The exam code looks like VV-7K2QP. Please check it.")
+
+    exam = exam_repo.find_by_code(code, practice=False)
     if not exam:
         raise HTTPException(404, "No exam found with this code.")
+    if exam["status"] == "Processing":
+        raise HTTPException(400, "This exam is still being prepared. Please try again in a moment.")
     if exam["status"] != "Active":
         raise HTTPException(400, "This exam is closed.")
-    if attempts.find_one({"exam_id": exam["_id"], "student_id": user["_id"]}):
+    if attempt_repo.find_for_student_and_exam(exam["_id"], user["_id"]):
         raise HTTPException(400, "You have already taken this exam.")
     return {"attempt_id": start_attempt_for(exam, user)}
- 
- 
+
+
 @app.post("/api/practice")
 async def start_practice(
     difficulty: str = Form("Medium"),
@@ -313,26 +448,45 @@ async def start_practice(
     file: UploadFile = File(...),
     user=Depends(current_user),
 ):
+    """Practice Mode: the student uploads their own document."""
     require_role(user, "student")
+    check_difficulty(difficulty)
+    check_number_range(num_questions, "Number of questions", MIN_QUESTIONS, MAX_QUESTIONS)
+    check_file_type(file.filename)
     data = await file.read()
-    exam_id = save_exam_with_document(user, "Practice: " + file.filename, "Practice Mode",
-                                      num_questions, difficulty, 120, file.filename, data,
-                                      practice=True)
-    return {"attempt_id": start_attempt_for(exams.find_one({"_id": exam_id}), user)}
- 
- 
+    if not data:
+        raise HTTPException(400, "The uploaded file is empty.")
+    if len(data) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(400, f"File is larger than {MAX_FILE_MB} MB.")
+
+    exam_id = create_exam_record(user, "Practice: " + file.filename, "Practice Mode",
+                                 num_questions, difficulty, 120, file.filename, practice=True)
+
+    # Practice has to wait for the chunks (the exam starts at once), so the
+    # processing runs here and now instead of in a background thread.
+    ingestion.process_document(exam_id, file.filename, data, num_questions)
+
+    exam = exam_repo.find_by_id(exam_id)
+    if exam["status"] != "Active":
+        reason = exam.get("error", "The document could not be processed.")
+        exam_repo.delete(exam_id)
+        raise HTTPException(400, reason)
+    return {"attempt_id": start_attempt_for(exam, user)}
+
+
 def get_attempt(attempt_id, user):
-    attempt = attempts.find_one({"_id": oid(attempt_id)})
+    """Load an attempt and check that this user is allowed to see it."""
+    attempt = attempt_repo.find_by_id(oid(attempt_id))
     if not attempt:
         raise HTTPException(404, "Attempt not found.")
-    exam = exams.find_one({"_id": attempt["exam_id"]})
+    exam = exam_repo.find_by_id(attempt["exam_id"])
     is_student = attempt["student_id"] == user["_id"]
     is_examiner = exam and exam["owner_id"] == user["_id"]
     if not (is_student or is_examiner or user["role"] == "admin"):
         raise HTTPException(403, "Not allowed.")
     return attempt, exam, is_student
- 
- 
+
+
 @app.get("/api/attempts/{attempt_id}/exam-room")
 def exam_room_data(attempt_id: str, user=Depends(current_user)):
     """What the student sees DURING the exam: questions only, no sources or scores."""
@@ -346,56 +500,75 @@ def exam_room_data(attempt_id: str, user=Depends(current_user)):
         "questions": [{"number": q["number"], "question": q["question"],
                        "answered": q["answer"] is not None} for q in attempt["questions"]],
     }
- 
- 
+
+
 class AnswerBody(BaseModel):
     number: int
     answer: str
     typed: bool = False
     seconds_taken: int = 0
- 
- 
+
+
 @app.post("/api/attempts/{attempt_id}/answer")
 def submit_answer(attempt_id: str, body: AnswerBody, user=Depends(current_user)):
+    """Save the student's answer and start grading it IN A WORKER THREAD."""
     attempt, exam, is_student = get_attempt(attempt_id, user)
     if not is_student or attempt["status"] != "In Progress":
         raise HTTPException(400, "This exam is not in progress.")
-    q = attempt["questions"][body.number - 1]
-    grade = ai_engine.grade_answer(body.answer, q["source"])
-    q.update({
-        "answer": body.answer,
+
+    # Validate the question number and the answer text
+    index = body.number - 1
+    if not 0 <= index < len(attempt["questions"]):
+        raise HTTPException(400, "Invalid question number.")
+    answer = body.answer.strip()
+    if len(answer) > MAX_ANSWER_CHARS:
+        raise HTTPException(400, f"The answer is too long (at most {MAX_ANSWER_CHARS} characters).")
+
+    # 1) Save the answer straight away. Grading is marked "Pending".
+    attempt_repo.set_question_fields(attempt["_id"], index, {
+        "answer": answer,
         "typed": body.typed,
-        "seconds_taken": body.seconds_taken,
-        "ai_score": grade["score"],
-        "final_score": grade["score"],
-        "verdict": grade["verdict"],
-        "reason": grade["reason"],
+        "seconds_taken": max(0, min(body.seconds_taken, MAX_SECONDS)),
         "overridden": False,
+        "grading": "Pending",
     })
-    attempts.update_one({"_id": attempt["_id"]}, {"$set": {"questions": attempt["questions"]}})
+
+    # 2) Hand the grading job to the thread pool and reply immediately.
+    #    The worker thread saves the score a moment later (see grader.py).
+    grading_service.submit(attempt["_id"], index, answer, attempt["questions"][index]["source"])
     return {"ok": True}
- 
- 
+
+
 class FlagBody(BaseModel):
     type: str
- 
- 
+
+
 @app.post("/api/attempts/{attempt_id}/flag")
 def add_flag(attempt_id: str, body: FlagBody, user=Depends(current_user)):
+    """Record an integrity event, for example the student switched tabs."""
     attempt, exam, is_student = get_attempt(attempt_id, user)
-    attempts.update_one({"_id": attempt["_id"]},
-                        {"$push": {"flags": {"type": body.type, "time": now().isoformat()}}})
+    if not is_student:
+        raise HTTPException(403, "Only the student can raise a flag.")
+    flag_type = clean_text(body.type, "Flag type", 30)
+    attempt_repo.add_flag(attempt["_id"], {"type": flag_type, "time": now().isoformat()})
     return {"ok": True}
- 
- 
+
+
 @app.post("/api/attempts/{attempt_id}/finish")
 def finish_attempt(attempt_id: str, user=Depends(current_user)):
+    """The student has answered everything."""
     attempt, exam, is_student = get_attempt(attempt_id, user)
-    attempts.update_one({"_id": attempt["_id"]},
-                        {"$set": {"status": "Completed", "finished_at": now()}})
+    if not is_student:
+        raise HTTPException(403, "Only the student can finish the exam.")
+
+    # Wait until the worker threads have graded every answer of this attempt,
+    # so the result is complete the moment it is marked Completed.
+    grading_service.wait_for(attempt["_id"])
+
+    attempt_repo.update(attempt["_id"], {"status": "Completed", "finished_at": now()})
     return {"ok": True}
- 
- 
+
+
 @app.get("/api/attempts/{attempt_id}")
 def attempt_result(attempt_id: str, user=Depends(current_user)):
     """Full result. Students only see it after the examiner publishes it."""
@@ -412,64 +585,72 @@ def attempt_result(attempt_id: str, user=Depends(current_user)):
         "can_override": (not is_student) and exam["owner_id"] == user["_id"],
     })
     return item
- 
- 
+
+
 class OverrideBody(BaseModel):
     number: int
     score: int
- 
- 
+
+
 @app.post("/api/attempts/{attempt_id}/override")
 def override_score(attempt_id: str, body: OverrideBody, user=Depends(current_user)):
+    """The examiner changes the score the AI gave to one answer."""
     attempt, exam, is_student = get_attempt(attempt_id, user)
     if exam["owner_id"] != user["_id"]:
         raise HTTPException(403, "Only the examiner can change scores.")
-    if not 0 <= body.score <= 10:
-        raise HTTPException(400, "Score must be between 0 and 10.")
-    q = attempt["questions"][body.number - 1]
-    q["final_score"] = body.score
-    q["overridden"] = body.score != q.get("ai_score")
-    attempts.update_one({"_id": attempt["_id"]}, {"$set": {"questions": attempt["questions"]}})
+    check_number_range(body.score, "Score", 0, 10)
+    index = body.number - 1
+    if not 0 <= index < len(attempt["questions"]):
+        raise HTTPException(400, "Invalid question number.")
+
+    question = attempt["questions"][index]
+    attempt_repo.set_question_fields(attempt["_id"], index, {
+        "final_score": body.score,
+        "overridden": body.score != question.get("ai_score"),
+    })
     return {"ok": True}
- 
- 
+
+
 @app.get("/api/my-attempts")
 def my_attempts(user=Depends(current_user)):
+    """The student's own exams (shown on the student dashboard)."""
     require_role(user, "student")
     result = []
-    for a in attempts.find({"student_id": user["_id"]}).sort("started_at", -1):
+    for a in attempt_repo.list_for_student(user["_id"]):
         item = summary(a)
-        exam = exams.find_one({"_id": a["exam_id"]})
+        exam = exam_repo.find_by_id(a["exam_id"])
         item["published"] = bool(exam and exam.get("published"))
         result.append(item)
     return result
- 
- 
-# ---------------------------------------------------------------------------
-# Admin
-# ---------------------------------------------------------------------------
+
+
+# ===========================================================================
+# 7. ADMIN
+# ===========================================================================
 @app.get("/api/admin/overview")
 def admin_overview(user=Depends(current_user)):
+    """Numbers and the list of users for the Admin Panel."""
     require_role(user, "admin")
     return {
-        "examiners": users.count_documents({"role": "examiner"}),
-        "students": users.count_documents({"role": "student"}),
-        "exams": exams.count_documents({"practice": False}),
-        "attempts": attempts.count_documents({}),
-        "users": [public_user(u) for u in users.find().sort("created_at", -1)],
+        "examiners": user_repo.count_by_role("examiner"),
+        "students": user_repo.count_by_role("student"),
+        "exams": exam_repo.count_real_exams(),
+        "attempts": attempt_repo.count_all(),
+        "users": [public_user(u) for u in user_repo.list_newest_first()],
     }
- 
- 
+
+
 @app.delete("/api/admin/users/{user_id}")
 def delete_user(user_id: str, user=Depends(current_user)):
     require_role(user, "admin")
     if oid(user_id) == user["_id"]:
         raise HTTPException(400, "You cannot delete your own account.")
-    users.delete_one({"_id": oid(user_id)})
+    user_repo.delete(oid(user_id))
     return {"ok": True}
- 
- 
-# ---------------------------------------------------------------------------
-# Serve the HTML pages (must be the LAST line so /api routes work first)
-# ---------------------------------------------------------------------------
+
+
+# ===========================================================================
+# 8. SERVING THE WEB PAGES
+# ===========================================================================
+# This must be the LAST line so the /api routes above are matched first.
 app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")

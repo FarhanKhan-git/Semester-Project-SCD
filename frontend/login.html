@@ -57,6 +57,8 @@
  
   <script src="js/app.js"></script>
   <script>
+    // ---------- Send the email and password to the server ----------
+    // On success the token is saved and the user goes to the page of their role.
     document.getElementById("loginForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       try {

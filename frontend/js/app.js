@@ -3,19 +3,29 @@
    - api()          sends a request to the Python server
    - requireLogin() sends the user to the login page if not logged in
    - buildSidebar() draws the left menu for the user's role
+
+   DESIGN PATTERN: FACADE
+   api() hides all the details of fetch(), headers, tokens and error handling
+   behind one simple call. Every page just writes:  await api("/api/exams")
+
+   MAP OF THIS FILE: 1 Saving the login | 2 Talking to the server | 3 Page
+   protection | 4 Left menu | 5 Display helpers | 6 Show/hide password
    ========================================================================= */
  
-// ---------- Saving the login in the browser ----------
+// ---------- 1. Saving the login in the browser ----------
+// localStorage keeps the token and user even after the page is closed.
 function saveLogin(data) {
   localStorage.setItem("vv_token", data.token);
   localStorage.setItem("vv_user", JSON.stringify(data.user));
 }
  
+// Returns the logged-in user (name, email, role) or null
 function getUser() {
   const text = localStorage.getItem("vv_user");
   return text ? JSON.parse(text) : null;
 }
  
+// Forget the login and go back to the login page
 function logout() {
   localStorage.removeItem("vv_token");
   localStorage.removeItem("vv_user");
@@ -29,7 +39,7 @@ function homePage(role) {
   return "student-dashboard.html";
 }
  
-// ---------- Talking to the server ----------
+// ---------- 2. Talking to the server ----------
 // Example: const exams = await api("/api/exams");
 // Example: await api("/api/login", { method: "POST", body: { email, password } });
 async function api(path, options = {}) {
@@ -54,7 +64,8 @@ async function api(path, options = {}) {
   return data;
 }
  
-// ---------- Page protection ----------
+// ---------- 3. Page protection ----------
+// Call at the top of every page. Pass the role that is allowed to see the page.
 function requireLogin(role) {
   const user = getUser();
   if (!user) {
@@ -68,7 +79,8 @@ function requireLogin(role) {
   return user;
 }
  
-// ---------- Left menu ----------
+// ---------- 4. Left menu ----------
+// To add a new menu link, add one ["page.html", "Label"] pair to the right role below.
 function buildSidebar(activePage) {
   const user = getUser();
   const menus = {
@@ -95,44 +107,51 @@ function buildSidebar(activePage) {
     </div>`;
 }
  
-// ---------- Small display helpers ----------
+// ---------- 5. Small display helpers ----------
+// Make text safe to put inside HTML (stops users injecting HTML code)
 function escapeHtml(text) {
   const div = document.createElement("div");
   div.textContent = text == null ? "" : String(text);
   return div.innerHTML;
 }
  
+// Turn a server date into e.g. "13 Nov 2026, 17:15"
 function formatDate(isoText) {
   const d = new Date(isoText + (isoText.endsWith("Z") ? "" : "Z"));
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) +
     ", " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
  
+// Coloured label. To change a colour, edit the word after the status name below.
 function badge(text) {
   const colours = {
     "Active": "green", "Completed": "green", "Correct": "green", "Published": "green",
     "In Progress": "amber", "Partially Correct": "amber", "Awaiting Results": "amber", "Medium": "amber",
     "Closed": "grey", "Easy": "green", "Hard": "red", "Incorrect": "red",
+    "Processing": "amber", "Failed": "red",
   };
   return `<span class="badge badge-${colours[text] || "grey"}">${escapeHtml(text)}</span>`;
 }
  
+// Score as a whole-number percentage
 function percent(score, max) {
   return max ? Math.round((score / max) * 100) : 0;
 }
  
+// Show a red (error) or green (success) message box
 function showMessage(elementId, text, type = "error") {
   const box = document.getElementById(elementId);
   box.className = "alert alert-" + type;
   box.textContent = text;
 }
  
+// Copy the exam code to the clipboard
 function copyCode(code) {
   navigator.clipboard.writeText(code);
   alert("Exam code " + code + " copied. Share it with your students.");
 }
  
-// ---------- Show / hide password (eye button) ----------
+// ---------- 6. Show / hide password (eye button) ----------
 const EYE_OPEN = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_CLOSED = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
  

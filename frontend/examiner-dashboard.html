@@ -50,10 +50,12 @@
 
   <script src="js/app.js"></script>
   <script>
+    // ---------- 1. Page set-up ----------
     const user = requireLogin("examiner");
     buildSidebar("examiner-dashboard.html");
     document.getElementById("greeting").textContent = "Welcome, " + user.name;
 
+    // ---------- 2. Load my exams: summary numbers + table ----------
     async function loadExams() {
       const exams = await api("/api/exams");
 

@@ -9,22 +9,43 @@ MongoDB stores data as "documents" (like JSON objects) inside "collections"
     exams     -> exam settings + the uploaded document's name
     chunks    -> small pieces of the uploaded document (used for questions)
     attempts  -> one student's exam: questions, answers, scores, flags
+
+DESIGN PATTERN: SINGLETON
+-------------------------
+The Database class below can only ever have ONE object. Every time any file
+writes Database(), it gets the same object and therefore the same connection.
+This avoids opening many connections to MongoDB.
 """
+
+import os
 
 from pymongo import MongoClient
 
+# ---------- Settings (change these if your MongoDB is somewhere else) ----------
 # Default address of MongoDB when installed on your own computer.
-MONGO_URL = "mongodb://localhost:27017"
+MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
 DATABASE_NAME = "vivavoice"
 
-# Give up after 3 seconds if MongoDB is not running, instead of waiting forever
-client = MongoClient(MONGO_URL, serverSelectionTimeoutMS=3000)
-db = client[DATABASE_NAME]
 
-users = db["users"]
-exams = db["exams"]
-chunks = db["chunks"]
-attempts = db["attempts"]
+class Database:
+    """Singleton: holds the one and only connection to MongoDB."""
+
+    _instance = None   # the single object is stored here after the first call
+
+    def __new__(cls):
+        # __new__ runs every time Database() is written.
+        # Only the first call creates the connection; later calls reuse it.
+        if cls._instance is None:
+            instance = super().__new__(cls)
+            # Give up after 3 seconds if MongoDB is not running, instead of waiting forever
+            instance.client = MongoClient(MONGO_URL, serverSelectionTimeoutMS=3000)
+            instance.db = instance.client[DATABASE_NAME]
+            cls._instance = instance
+        return cls._instance
+
+    def collection(self, name: str):
+        """Return one collection (table) by name, e.g. collection("users")."""
+        return self.db[name]
 
 
 def to_json(doc):

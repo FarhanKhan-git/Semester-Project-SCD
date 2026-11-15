@@ -12,10 +12,13 @@ import re
 import docx       # python-docx, reads .docx files
 import pymupdf    # PyMuPDF, reads .pdf files
 
+# A chunk grows until it has about this many words. Change it to make chunks bigger or smaller.
 CHUNK_WORDS = 120
 
 
+# ---------- Reading the uploaded file ----------
 def extract_text(filename: str, data: bytes) -> str:
+    """Return all the text of a PDF, DOCX or TXT file."""
     name = filename.lower()
     if name.endswith(".pdf"):
         pdf = pymupdf.open(stream=data, filetype="pdf")
@@ -28,6 +31,7 @@ def extract_text(filename: str, data: bytes) -> str:
     raise ValueError("Only PDF, DOCX or TXT files are allowed.")
 
 
+# ---------- Cutting the text into chunks ----------
 def split_into_chunks(text: str):
     """Split the text into sentences, then group sentences until a chunk
     reaches about CHUNK_WORDS words."""
