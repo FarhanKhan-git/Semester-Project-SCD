@@ -31,7 +31,8 @@ VivaVoice/
     repositories.py         REPOSITORY: all database commands (Users, Exams, Chunks, Attempts, Resets)
     auth.py                 Password hashing (bcrypt) and login tokens (JWT)
     documents.py            Reads PDF/DOCX/TXT and splits it into chunks (RAG step 1)
-    ai_engine.py            STRATEGY + FACTORY: question generation and grading engines
+    ai_engine.py            STRATEGY + FACTORY: KeywordEngine (offline) and GroqEngine (LLM)
+    config.py               Reads the secret settings from the .env file
     grader.py               THREADS: a pool of worker threads that grade answers
     ingestion.py            THREADS: a background thread that processes uploaded documents
     mailer.py               STRATEGY + FACTORY + THREAD: sends the password reset email
@@ -76,6 +77,21 @@ Default admin account (created automatically the first time):
        Password: Admin@123
  
  
+THE .env FILE (secret keys, stays on your laptop, never pushed to GitHub)
+---------------------------------------------------------------------
+Copy .env.example to a new file named exactly  .env  (in the project folder,
+next to "backend" and "frontend") and fill in your free Groq key:
+    GROQ_API_KEY=gsk_...your real key...
+    AI_ENGINE=auto
+Restart uvicorn. The terminal prints  "Active engine: groq"  when it works.
+ - AI_ENGINE=auto     Groq if a real key exists, otherwise the offline engine
+ - AI_ENGINE=keyword  always offline (no internet needed)
+If Groq fails (no internet, wrong key, free limit reached) the exam is NOT
+affected: that answer is graded by the offline keyword engine instead.
+In MongoDB Compass each graded question shows "graded_by": "groq" or
+"keyword (fallback)".
+
+
 FORGOT PASSWORD
 ---------------------------------------------------------------------
 Login page -> "Forgot password?" -> enter your email. The server creates a
@@ -132,12 +148,11 @@ Open MongoDB Compass -> connect to mongodb://localhost:27017
  
 IMPORTANT NOTES
 ---------------------------------------------------------------------
-- AI PLACEHOLDER: backend/ai_engine.py currently makes questions and
-  grades answers with simple keyword rules (KeywordEngine), so the full
-  system works offline. In the next phase the two methods of GeminiEngine
-  (generate_question and grade_answer) will call the Gemini API, and
-  chunks will get embeddings for vector search. No other file needs to
-  change.
+- AI: backend/ai_engine.py has two working engines. KeywordEngine uses
+  simple keyword rules and works offline. GroqEngine sends ONLY the chunk
+  of your document to a free LLM and asks for a question or a grade, so
+  questions stay grounded in the document. Next phase: embeddings and
+  vector search for the chunks.
 - YOUR EXISTING DATA: the users and exams are stored in MongoDB on your
   laptop, not in this folder, so replacing the project folder does not
   delete them.

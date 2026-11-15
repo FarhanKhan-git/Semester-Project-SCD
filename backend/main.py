@@ -48,6 +48,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
+import config   # must come first: it loads the .env file
 import ingestion
 import mailer
 from ai_engine import get_engine
@@ -148,6 +149,9 @@ def prepare_database():
         print("\n*** Cannot connect to MongoDB at mongodb://localhost:27017 ***")
         print("*** Start the MongoDB service on your laptop, then run the server again. ***\n")
         raise
+
+    # 3a2. Show which AI engine is active (keyword / groq)
+    get_engine()
 
     # 3b. Create the default admin account the very first time
     if not admin:
@@ -627,7 +631,8 @@ def submit_answer(attempt_id: str, body: AnswerBody, user=Depends(current_user))
 
     # 2) Hand the grading job to the thread pool and reply immediately.
     #    The worker thread saves the score a moment later (see grader.py).
-    grading_service.submit(attempt["_id"], index, answer, attempt["questions"][index]["source"])
+    grading_service.submit(attempt["_id"], index, answer, attempt["questions"][index]["source"],
+                           attempt["questions"][index]["question"])
     return {"ok": True}
 
 

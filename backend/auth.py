@@ -8,18 +8,21 @@ Handles passwords and login tokens.
 """
  
 import datetime
+import os
+
 import bcrypt
 import jwt
 from bson import ObjectId
 from fastapi import Header, HTTPException
  
+import config   # loads the .env file
 from repositories import user_repo
  
 # ---------- Settings ----------
 # SECRET_KEY: private text used to sign login tokens. Only the server knows it,
 #             so nobody can fake a token. Move it to a .env file before a real launch.
 # TOKEN_HOURS: how long a login stays valid (12 hours, then log in again).
-SECRET_KEY = "change-this-secret-key-before-deployment"
+SECRET_KEY = os.environ.get("SECRET_KEY", "change-this-secret-key-before-deployment")   # set SECRET_KEY in .env
 TOKEN_HOURS = 12
  
  

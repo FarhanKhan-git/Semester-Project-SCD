@@ -50,9 +50,9 @@ class GradingService:
         self._lock = threading.Lock()
 
     # ----- Called from main.py (the web request thread) -----
-    def submit(self, attempt_id, question_index: int, answer: str, source_text: str):
+    def submit(self, attempt_id, question_index: int, answer: str, source_text: str, question: str = ""):
         """Queue one grading job and return straight away."""
-        future = self._pool.submit(self._grade_one, attempt_id, question_index, answer, source_text)
+        future = self._pool.submit(self._grade_one, attempt_id, question_index, answer, source_text, question)
         with self._lock:                                   # only one thread at a time here
             self._pending.setdefault(attempt_id, []).append(future)
 
@@ -69,14 +69,15 @@ class GradingService:
             return sum(1 for f in self._pending.get(attempt_id, []) if not f.done())
 
     # ----- Runs INSIDE a worker thread -----
-    def _grade_one(self, attempt_id, question_index: int, answer: str, source_text: str):
+    def _grade_one(self, attempt_id, question_index: int, answer: str, source_text: str, question: str = ""):
         try:
-            result = get_engine().grade_answer(answer, source_text)
+            result = get_engine().grade_answer(answer, source_text, question)
             fields = {
                 "ai_score": result["score"],
                 "final_score": result["score"],
                 "verdict": result["verdict"],
                 "reason": result["reason"],
+                "graded_by": result.get("engine", ""),   # which engine graded (visible in Compass)
                 "grading": "Done",
             }
         except Exception as error:
@@ -88,6 +89,7 @@ class GradingService:
                 "final_score": 0,
                 "verdict": "Incorrect",
                 "reason": "Automatic grading failed. The examiner can set the score manually.",
+                "graded_by": "none",
                 "grading": "Failed",
             }
         # Save the result. only_if_answer makes sure that we do not overwrite
