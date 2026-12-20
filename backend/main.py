@@ -30,6 +30,7 @@ MAP OF THIS FILE (search for these headings)
     5. Exams (examiner)
     6. Attempts (student takes the exam)
     7. Admin
+    7b. "Ask Vivi" chatbot (WebSocket -> socket server)
     8. Serving the web pages
 """
 
@@ -41,7 +42,9 @@ import secrets
 import string
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import (Depends, FastAPI, File, Form, HTTPException, Request, UploadFile,
+                     WebSocket, WebSocketDisconnect)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -49,14 +52,16 @@ from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
 import config   # must come first: it loads the .env file
+import chatbot_client
 import ingestion
 import mailer
 from ai_engine import get_engine
 from auth import (check_password, create_token, current_user, hash_password,
                   password_problems, require_role)
+from chatbot_server import seed_faqs, start_chatbot_server
 from database import to_json
 from grader import grading_service
-from repositories import (attempt_repo, chunk_repo, exam_repo, reset_repo,
+from repositories import (attempt_repo, chunk_repo, exam_repo, faq_repo, reset_repo,
                           to_object_id, user_repo)
 
 app = FastAPI(title="VivaVoice API")
@@ -178,6 +183,13 @@ def prepare_database():
     except Exception as error:
         print("[startup] Could not create the reset cleanup index:", error)
 
+    # 3f. "Ask Vivi" chatbot: copy faqs.json into MongoDB the first time,
+    #     then start the socket server (its own port, in a background thread)
+    added = seed_faqs(faq_repo)
+    if added:
+        print(f"[startup] Saved {added} chatbot FAQs in MongoDB.")
+    start_chatbot_server()
+
 
 # ===========================================================================
 # 4. ACCOUNTS: register, login, me
@@ -187,6 +199,7 @@ class RegisterBody(BaseModel):
     email: str
     password: str
     role: str  # "examiner" or "student"
+    recovery_email: str = ""
 
 
 class LoginBody(BaseModel):
@@ -215,6 +228,12 @@ def register(body: RegisterBody):
     if not re.fullmatch(EMAIL_PATTERN, email):
         raise HTTPException(400, "Enter a valid email address, for example name@gmail.com.")
 
+    recovery_email = clean_text(body.recovery_email, "Recovery email", 254).lower()
+    if not re.fullmatch(EMAIL_PATTERN, recovery_email):
+        raise HTTPException(400, "Enter a valid recovery email address, for example name@gmail.com.")
+    if recovery_email == email:
+        raise HTTPException(400, "Recovery email must be different from your main email.")
+
     missing = password_problems(body.password)
     if missing:
         raise HTTPException(400, "Password must contain " + ", ".join(missing) + ".")
@@ -229,6 +248,7 @@ def register(body: RegisterBody):
         user_id = user_repo.insert({
             "name": name,
             "email": email,
+            "recovery_email": recovery_email,
             "password": hash_password(body.password),
             "role": body.role,
             "created_at": now(),
@@ -287,7 +307,8 @@ def forgot_password(body: ForgotBody, request: Request):
     answer = {"ok": True, "message": "If this email is registered, a reset link has been sent. It is valid for "
                                      f"{RESET_MINUTES} minutes."}
 
-    user = user_repo.find_by_email(email)
+    # The user may type the main email OR the recovery email
+    user = user_repo.find_by_email(email) or user_repo.find_by_recovery_email(email)
     if not user:
         return answer
 
@@ -304,8 +325,9 @@ def forgot_password(body: ForgotBody, request: Request):
 
     # Build the link (it opens reset-password.html) and email it IN A BACKGROUND THREAD
     link = f"{str(request.base_url).rstrip('/')}/reset-password.html?token={token}"
+    # The reset link goes to the recovery email (old accounts without one use the main email)
     mailer.send_in_background(
-        user["email"],
+        user.get("recovery_email") or user["email"],
         "Reset your VivaVoice password",
         f"Hello {user['name']},\n\n"
         "We received a request to reset your VivaVoice password.\n"
@@ -313,6 +335,22 @@ def forgot_password(body: ForgotBody, request: Request):
         f"{link}\n\n"
         "If you did not ask for this, you can ignore this email. Your password stays the same.\n")
     return answer
+
+
+class RecoveryLoginBody(BaseModel):
+    email: str
+    recovery_email: str
+
+
+@app.post("/api/login-recovery")
+def login_with_recovery_email(body: RecoveryLoginBody):
+    """Forgot password option 2: log in with the main email + the recovery email."""
+    email = body.email.strip().lower()
+    recovery_email = body.recovery_email.strip().lower()
+    user = user_repo.find_by_email(email)
+    if not user or not user.get("recovery_email") or user["recovery_email"] != recovery_email:
+        raise HTTPException(400, "Email and recovery email do not match.")
+    return {"token": create_token(str(user["_id"]), user["role"]), "user": public_user(user)}
 
 
 @app.post("/api/reset-password")
@@ -744,6 +782,30 @@ def delete_user(user_id: str, user=Depends(current_user)):
         raise HTTPException(400, "You cannot delete your own account.")
     user_repo.delete(oid(user_id))
     return {"ok": True}
+
+
+# ===========================================================================
+# 7b. "ASK VIVI" CHATBOT
+# ===========================================================================
+# The chat widget (js/chatbot.js) opens a WebSocket to /ws/chat. A browser
+# cannot open a raw TCP socket, so this route passes each question on to the
+# chatbot socket server (chatbot_server.py) as a socket CLIENT and sends the
+# answer back to the page. Anyone can use it, no login needed.
+@app.websocket("/ws/chat")
+async def chat(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        while True:
+            question = (await websocket.receive_text())[:chatbot_client.MAX_QUESTION_CHARS]
+            try:
+                # ask() waits on a socket, so run it in a worker thread (keeps the server responsive)
+                reply = await run_in_threadpool(chatbot_client.ask, question)
+            except (OSError, ValueError):
+                reply = {"answer": "Vivi is offline right now. Please try again in a moment.",
+                         "question": None, "suggestions": []}
+            await websocket.send_json(reply)
+    except WebSocketDisconnect:
+        pass   # the user closed the page
 
 
 # ===========================================================================

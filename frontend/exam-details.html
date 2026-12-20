@@ -38,6 +38,10 @@
         <div class="card">
           <h2>Student attempts</h2>
           <p class="card-sub">Open an attempt to see answers, sources and to override scores.</p>
+          <div style="display:flex; gap:10px; margin-bottom:14px;">
+            <input type="text" id="searchBox" placeholder="Search student name..." oninput="filterRows()">
+            <button class="btn btn-outline" onclick="document.getElementById('searchBox').value=''; filterRows();">Clear</button>
+          </div>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Student</th><th>Started</th><th>Status</th><th>Score</th><th>Flags</th><th></th></tr></thead>
@@ -122,6 +126,14 @@
     }
 
     // ---------- 3. Buttons: publish, close, delete ----------
+        // Search: hide the table rows that do not match the typed name
+    function filterRows() {
+      const text = document.getElementById("searchBox").value.toLowerCase();
+      document.querySelectorAll("#attemptRows tr").forEach(row => {
+        row.style.display = row.textContent.toLowerCase().includes(text) ? "" : "none";
+      });
+    }
+
     async function publish() {
       if (!confirm("Publish results? Students will be able to see their scores and feedback.")) return;
       await api(`/api/exams/${examId}/publish`, { method: "POST" });
@@ -142,5 +154,6 @@
 
     loadExam().catch(error => showMessage("message", error.message));
   </script>
+  <script src="js/chatbot.js"></script>
 </body>
 </html>

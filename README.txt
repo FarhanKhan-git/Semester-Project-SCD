@@ -24,6 +24,7 @@ VivaVoice/
     css/style.css           One stylesheet for every page (glass theme is the last block)
     js/app.js               Shared helpers (talking to the server, menu, login)
     js/exam-room.js         Voice exam logic (Web Speech API)
+    js/chatbot.js           "Ask Vivi" chat widget (bottom-right corner, WebSocket)
  
   backend/                  Python server (FastAPI) + local MongoDB
     main.py                 All API routes + input validation, serves the frontend pages
@@ -36,7 +37,18 @@ VivaVoice/
     grader.py               THREADS: a pool of worker threads that grade answers
     ingestion.py            THREADS: a background thread that processes uploaded documents
     mailer.py               STRATEGY + FACTORY + THREAD: sends the password reset email
+    chatbot_server.py       SOCKETS + THREADS: "Ask Vivi" FAQ server on its own port (9000)
+    chatbot_client.py       SOCKETS: client that asks the chatbot server a question
+    faqs.json               Starting FAQ questions/answers (copied into MongoDB once)
     requirements.txt        Python packages to install
+ 
+  tests/                    Unit tests (Python unittest, like JUnit in Java)
+    test_auth.py            Password rules, hashing, login tokens, roles
+    test_documents.py       Reading files, splitting into chunks
+    test_ai_engine.py       Keyword helpers, KeywordEngine, AIEngineFactory
+    test_validation.py      Input checks + API calls (register, login)
+    test_repositories.py    Database commands (MongoDB is mocked)
+    test_chatbot.py         FAQ matching + real socket client/server + WebSocket
  
   sample/
     Sample_Software_Testing_Chapter.docx   A test document to try the system
@@ -117,8 +129,45 @@ Facade      js/app.js         api() hides fetch, tokens and errors
 Threads     ingestion.py      document processing in a background Thread
             grader.py         answers graded by a ThreadPoolExecutor (4 workers)
             mailer.py         reset emails sent in a background thread
+            chatbot_server.py one thread per connected chatbot client
+Sockets     chatbot_server.py TCP socket SERVER on port 9000 ("Ask Vivi")
+            chatbot_client.py TCP socket CLIENT used by main.py (/ws/chat)
 
 
+UNIT TESTS
+---------------------------------------------------------------------
+The tests use Python's built-in "unittest" (the Python version of JUnit).
+Open a terminal in the PROJECT folder (the one with backend/ and tests/):
+ 
+       python -m unittest discover tests -v
+ 
+One file only:   python -m unittest tests.test_chatbot -v
+MongoDB does not need to be running and no internet is used: the
+database is mocked and Groq is never called. Every test should say "ok"
+and the last line should be  OK.
+ 
+ 
+"ASK VIVI" CHATBOT (client-server sockets)
+---------------------------------------------------------------------
+Click the round chat button in the bottom-right corner of any page (it is
+hidden in the exam room so it cannot cover the mic). Vivi answers questions
+about VivaVoice with FIXED answers saved in MongoDB.
+ 
+   Browser --WebSocket /ws/chat--> FastAPI (8000) --TCP socket--> chatbot server (9000)
+ 
+ - The chatbot server starts automatically with uvicorn (background thread).
+ - First start: the FAQs in backend/faqs.json are copied into the "faqs"
+   collection. After that they are read from MongoDB, so you can edit them
+   in Compass (restart uvicorn to load the changes). To start again from
+   faqs.json, delete the "faqs" collection and restart.
+ - Change the port with CHATBOT_PORT=9000 in the .env file.
+ - Demo the sockets on their own, in two terminals inside "backend":
+       python chatbot_server.py      (the server)
+       python chatbot_client.py      (a client: type questions)
+   (Stop uvicorn first, or set a different CHATBOT_PORT, because only one
+   program can use port 9000.)
+ 
+ 
 DEMO STEPS (good for showing your teacher)
 ---------------------------------------------------------------------
 1. Register as an Examiner -> Create Exam -> upload
@@ -144,6 +193,7 @@ Open MongoDB Compass -> connect to mongodb://localhost:27017
    exams      exam settings, exam code, document name
    chunks     the document split into small sections (RAG)
    attempts   each student's questions, answers, scores and flags
+   faqs       the "Ask Vivi" chatbot questions and answers
  
  
 IMPORTANT NOTES
