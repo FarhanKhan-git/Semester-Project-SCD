@@ -1,0 +1,102 @@
+[
+  {
+    "question": "What is VivaVoice?",
+    "keywords": ["vivavoice", "project", "about", "purpose", "system", "app", "what"],
+    "answer": "VivaVoice is a RAG-grounded AI voice examiner. An examiner uploads a document, VivaVoice makes viva questions ONLY from that document, students answer by speaking, and every answer is graded with the exact source section shown as proof."
+  },
+  {
+    "question": "How do I create an account?",
+    "keywords": ["register", "account", "sign", "signup", "create", "join", "new"],
+    "answer": "Click 'Register' on the home page, choose Student or Examiner, then enter your name (letters only), email, a different recovery email and a strong password. You are logged in straight away."
+  },
+  {
+    "question": "What are the password rules?",
+    "keywords": ["password", "rule", "strong", "requirement", "character", "uppercase"],
+    "answer": "A password needs at least 8 characters, one uppercase letter, one number and one special character such as @ # $ !. The longest allowed password is 64 characters. Passwords are saved as bcrypt hashes, never as plain text."
+  },
+  {
+    "question": "I forgot my password. What do I do?",
+    "keywords": ["forgot", "reset", "recover", "recovery", "lost", "change", "password"],
+    "answer": "On the login page click 'Forgot password?'. Enter your email and a one-time reset link is sent to your recovery email. The link works once and expires after 15 minutes. You can also log in with your main email plus your recovery email."
+  },
+  {
+    "question": "What roles are there?",
+    "keywords": ["role", "roles", "examiner", "student", "admin", "user", "type"],
+    "answer": "There are three roles. Examiners upload documents and create exams. Students join exams with a code and answer by voice. The Admin sees every user and the system statistics, and can delete accounts."
+  },
+  {
+    "question": "How does an examiner create an exam?",
+    "keywords": ["create", "exam", "examiner", "upload", "new", "setup", "make"],
+    "answer": "Log in as an Examiner and open 'Create Exam'. Enter a title and course, upload the document, then choose the number of questions (3 to 15), the difficulty (Easy, Medium or Hard) and the seconds allowed per answer (15 to 600). VivaVoice prepares the exam in the background and gives you an exam code."
+  },
+  {
+    "question": "Which files can I upload?",
+    "keywords": ["file", "files", "upload", "pdf", "docx", "txt", "format", "size", "document"],
+    "answer": "You can upload PDF, DOCX or TXT files up to 20 MB. The text is split into sections of about 120 words, and each question is made from one of those sections."
+  },
+  {
+    "question": "How does a student join an exam?",
+    "keywords": ["join", "code", "student", "start", "enter", "exam", "take"],
+    "answer": "Log in as a Student and type the exam code your examiner gave you (it looks like VV-7K2QP) on your dashboard, then press Start. Each exam can be taken only once and only while it is open."
+  },
+  {
+    "question": "How does the voice exam work?",
+    "keywords": ["voice", "speak", "mic", "microphone", "speech", "talk", "room", "listen"],
+    "answer": "In the exam room each question is read aloud. Press the mic and speak your answer, and your words appear in the live transcript. A timer shows the time left for each answer. If the microphone does not work, use 'Type instead'."
+  },
+  {
+    "question": "Which browser should I use?",
+    "keywords": ["browser", "chrome", "edge", "firefox", "support", "work"],
+    "answer": "Use Google Chrome or Microsoft Edge. Speech-to-text uses the browser's Web Speech API, which needs an internet connection. Always open the site through http://localhost:8000, because the microphone only works on localhost or https."
+  },
+  {
+    "question": "How are answers graded?",
+    "keywords": ["grade", "graded", "grading", "score", "mark", "marks", "check", "ai", "evaluate"],
+    "answer": "Every answer gets a score from 0 to 10: 7 or more is Correct, 4 to 6 is Partially Correct and below 4 is Incorrect. Grading is done by the AI engine (the Groq LLM, or the offline keyword engine as a backup) against the exact document section the question came from. Worker threads grade in the background, so you never wait between questions."
+  },
+  {
+    "question": "Are questions only from the uploaded document?",
+    "keywords": ["rag", "grounded", "source", "outside", "document", "question", "generate", "hallucinate"],
+    "answer": "Yes. This is the RAG idea: the document is split into sections, and every question is generated from ONE section only. That section is saved with the question and shown on the result page as the source, so the examiner can check it."
+  },
+  {
+    "question": "When can I see my result?",
+    "keywords": ["result", "results", "see", "view", "publish", "published", "feedback"],
+    "answer": "Students see their result after the examiner presses 'Publish results' on the exam page. The result shows each answer, its score, short feedback and the source section from the document."
+  },
+  {
+    "question": "Can the examiner change a score?",
+    "keywords": ["override", "change", "score", "examiner", "edit", "manual", "review"],
+    "answer": "Yes. On the result page the examiner can use 'Override score' on any question, for example when the AI was too strict. The examiner can also publish results, close the exam or delete it."
+  },
+  {
+    "question": "What is Practice Mode?",
+    "keywords": ["practice", "mode", "own", "report", "self", "prepare", "try"],
+    "answer": "Practice Mode lets a student upload their own report or notes and take a private voice viva on it, with the same questions, timer and grading. It is great for preparing before a real exam."
+  },
+  {
+    "question": "What happens if I switch tabs during an exam?",
+    "keywords": ["tab", "switch", "cheat", "cheating", "flag", "flags", "leave"],
+    "answer": "Switching to another tab during an exam is recorded as a flag. The examiner sees how many flags each attempt has, so stay on the exam page until you finish."
+  },
+  {
+    "question": "Is my data safe?",
+    "keywords": ["safe", "security", "secure", "privacy", "data", "token", "jwt", "hash"],
+    "answer": "Passwords are stored as bcrypt hashes, logins use signed JWT tokens that expire after 12 hours, reset links are stored only as SHA-256 hashes, and every input is validated on the server. All data stays in the local MongoDB database."
+  },
+  {
+    "question": "Which technologies does VivaVoice use?",
+    "keywords": ["technology", "technologies", "stack", "built", "python", "fastapi", "mongodb", "database", "language"],
+    "answer": "The backend is Python with FastAPI and a local MongoDB database. The frontend is plain HTML, CSS and JavaScript. AI questions and grading use the Groq LLM with an offline keyword engine as a backup, and voice uses the Web Speech API."
+  },
+  {
+    "question": "Which design patterns are used?",
+    "keywords": ["pattern", "patterns", "design", "singleton", "repository", "strategy", "factory", "thread", "threads"],
+    "answer": "Singleton (one MongoDB connection), Repository (all database commands in repositories.py), Strategy (interchangeable AI engines), Factory (AIEngineFactory builds the engine) and Facade (api() in app.js). Threads handle document processing, grading, emails and this chatbot's socket server."
+  },
+  {
+    "question": "How does this chatbot work?",
+    "keywords": ["chatbot", "vivi", "bot", "socket", "sockets", "faq", "chat", "server", "client"],
+    "answer": "I'm Vivi! My answers are saved in MongoDB. A socket server on its own port (9000) loads them and starts one thread for each connected client. Your browser talks to the FastAPI server through a WebSocket, and FastAPI connects to my socket server as a client to get the answer."
+  }
+]

@@ -6,6 +6,7 @@
    3. Forms                   8. Landing page
    4. Public top navbar       9. Login / register pages
    5. App layout (sidebar)   10. Exam room
+                             11. "Ask Vivi" chatbot
    ========================================================================= */
  
 /* ---------- 1. Colours and basics ---------- */
@@ -357,112 +358,68 @@ tbody tr:hover { background: #FAFBFE; }
 }
 .pw-toggle:hover { color: var(--ink); background: var(--bg); }
  
-/* =========================================================================
-   GLASS THEME v2  (soft frosted-glass look)
-   To REMOVE the effect, delete everything from this comment to the end of the file.
-   To make it stronger or weaker, change the numbers in the lines marked "TWEAK".
-   ========================================================================= */
-:root {
-  --glass: rgba(255, 255, 255, 0.45);            /* TWEAK: card transparency (0 = clear, 1 = solid white) */
-  --glass-border: rgba(255, 255, 255, 0.85);     /* TWEAK: bright edge of the glass */
-  --glass-shadow: 0 10px 36px rgba(27, 31, 59, 0.10);   /* TWEAK: softness of the shadow */
-  --glass-blur: blur(18px) saturate(160%);       /* TWEAK: how much the background is blurred */
-}
 
-/* Page background: soft light gradient with three large glowing shapes.
-   The glass cards blur these shapes, which is what creates the frosted look.
-   TWEAK: the last number in each rgba() is how strong a glow is (0.28, 0.20, 0.26). */
-body {
-  background: linear-gradient(135deg, #E4EAF4 0%, #F2F4F9 50%, #E3EDEF 100%);
-  background-attachment: fixed;
+/* ---------- 11. "Ask Vivi" chatbot (js/chatbot.js) ---------- */
+.vivi { position: fixed; right: 22px; bottom: 22px; z-index: 1000; font-size: 14px; }
+.vivi-launcher {
+  width: 60px; height: 60px; border-radius: 50%; border: none; cursor: pointer; position: relative;
+  background: var(--ink); color: var(--amber); display: grid; place-items: center;
+  box-shadow: 0 10px 28px rgba(27, 31, 59, 0.35); transition: transform 0.2s;
 }
-body::before {
-  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background:
-    radial-gradient(600px 520px at 8% 10%,   rgba(42, 157, 143, 0.28), transparent 70%),
-    radial-gradient(620px 540px at 95% 20%,  rgba(27, 31, 59, 0.20),   transparent 70%),
-    radial-gradient(640px 520px at 60% 105%, rgba(242, 165, 65, 0.26), transparent 70%);
+.vivi-launcher:hover { transform: scale(1.07); }
+.vivi-launcher::after {           /* soft amber ring that pulses */
+  content: ""; position: absolute; inset: -4px; border-radius: 50%;
+  border: 2px solid var(--amber); opacity: 0; animation: vivi-ring 2.4s ease-out infinite;
 }
-
-/* Glass surfaces: cards, number boxes, steps, features, questions */
-.card, .stat, .step, .feature, .role-card.light, .q-block, .transcript-box {
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+.vivi-open .vivi-launcher::after { animation: none; }
+.vivi-dot {                       /* small online dot */
+  position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 50%;
+  background: #9AA0B4; border: 2px solid var(--ink);
 }
-.stat { transition: transform .2s, box-shadow .2s; }
-.stat:hover { transform: translateY(-2px); box-shadow: 0 14px 38px rgba(27, 31, 59, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.8); }
+.vivi-online .vivi-dot { background: var(--teal); }
 
-/* Top navigation bar of the landing page: stays visible, frosted */
-.topnav {
-  position: sticky; top: 0; z-index: 20;
-  background: rgba(255, 255, 255, 0.55);
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-  border-bottom: 1px solid var(--glass-border);
+/* The floating "Ask Vivi" bubble above the icon */
+.vivi-bubble {
+  position: absolute; right: 4px; bottom: 74px; white-space: nowrap; cursor: pointer;
+  background: var(--surface); color: var(--ink); font-weight: 700; padding: 8px 14px;
+  border-radius: 16px 16px 4px 16px; box-shadow: var(--shadow); border: 1px solid var(--border);
+  animation: vivi-float 2.6s ease-in-out infinite;
 }
-.hero, .footer { background: transparent; }
-.footer { border-top: 1px solid rgba(27, 31, 59, 0.07); }
+.vivi-bubble span { display: inline-block; animation: vivi-wave 2.6s ease-in-out infinite; transform-origin: 70% 70%; }
+.vivi-open .vivi-bubble { display: none; }
 
-/* The exam preview card on the landing page: dark frosted glass */
-.preview {
-  background: rgba(27, 31, 59, 0.82);
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 24px 60px rgba(27, 31, 59, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+/* The chat panel */
+.vivi-panel {
+  position: absolute; right: 0; bottom: 76px; width: 350px; max-width: calc(100vw - 32px);
+  height: 480px; max-height: calc(100vh - 120px); display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px; overflow: hidden;
+  box-shadow: 0 20px 50px rgba(27, 31, 59, 0.28); animation: vivi-pop 0.2s ease-out;
 }
-.preview .listening { background: rgba(255, 255, 255, 0.08); }
-
-/* Left menu: dark navy glass, the glowing shapes show faintly through it */
-.sidebar {
-  background: rgba(27, 31, 59, 0.90);
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 4px 0 28px rgba(27, 31, 59, 0.14);
+.vivi-panel[hidden] { display: none; }
+.vivi-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--ink); color: #fff; }
+.vivi-head small { display: block; font-size: 12px; color: #B9BED3; }
+.vivi-avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--ink-2); color: var(--amber); display: grid; place-items: center; }
+.vivi-avatar svg { width: 24px; height: 24px; }
+.vivi-close { margin-left: auto; background: none; border: none; color: #fff; font-size: 24px; cursor: pointer; line-height: 1; }
+.vivi-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; background: var(--bg); }
+.vivi-msg { max-width: 85%; padding: 9px 13px; border-radius: 14px; line-height: 1.45; white-space: pre-wrap; }
+.vivi-bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.vivi-user { align-self: flex-end; background: var(--ink); color: #fff; border-bottom-right-radius: 4px; }
+.vivi-typing { color: var(--muted); letter-spacing: 2px; animation: vivi-blink 1s infinite; }
+.vivi-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px; background: var(--bg); }
+.vivi-chips:not(:empty) { padding-bottom: 10px; }
+.vivi-chip {
+  background: var(--amber-soft); color: #8A5A12; border: 1px solid #F5D9AE; border-radius: 999px;
+  padding: 5px 11px; font-size: 12.5px; cursor: pointer; text-align: left;
 }
-.sidebar .menu a:hover { background: rgba(255, 255, 255, 0.07); }
-.sidebar .menu a.active { background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10); }
-.sidebar .user-box { border-top: 1px solid rgba(255, 255, 255, 0.10); }
-.sidebar .user-box button { border: 1px solid rgba(255, 255, 255, 0.20); }
+.vivi-chip:hover { background: var(--amber); color: var(--ink); }
+.vivi-form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); background: var(--surface); }
+.vivi-form input { flex: 1; border: 1px solid var(--border); border-radius: 999px; padding: 9px 14px; font: inherit; outline: none; }
+.vivi-form input:focus { border-color: var(--amber); }
+.vivi-form button { width: 40px; border: none; border-radius: 50%; background: var(--amber); color: var(--ink); font-size: 16px; cursor: pointer; }
 
-/* Login / register: dark side panel with a gentle gradient, glass form card */
-.auth-side { background: linear-gradient(160deg, #1B1F3B 0%, #262B52 100%); }
-.auth-form .card { background: rgba(255, 255, 255, 0.55); }
-.demo-box { background: rgba(255, 255, 255, 0.55); border: 1px solid rgba(27, 31, 59, 0.06); }
-.demo-box:empty { display: none; }   /* hide the box when it has no text */
-
-/* Exam room top bar */
-.exam-top { background: rgba(27, 31, 59, 0.92); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
-.progress { background: rgba(27, 31, 59, 0.08); }
-
-/* Form fields: lightly translucent with a soft focus glow */
-input[type="text"], input[type="email"], input[type="password"], input[type="number"], select, textarea {
-  background: rgba(255, 255, 255, 0.65);
-  border: 1px solid rgba(27, 31, 59, 0.12);
-  transition: box-shadow .2s, border-color .2s;
-}
-input:focus, select:focus, textarea:focus {
-  outline: none; border-color: var(--amber); box-shadow: 0 0 0 3px rgba(242, 165, 65, 0.22);
-}
-.dropzone { background: rgba(255, 255, 255, 0.40); }
-
-/* Buttons: subtle depth and a small lift when hovered */
-.btn { transition: transform .15s, box-shadow .15s, background .15s; }
-.btn:hover { transform: translateY(-1px); }
-.btn-primary { background: linear-gradient(180deg, #262B52, #1B1F3B); box-shadow: 0 2px 10px rgba(27, 31, 59, 0.20); }
-.btn-accent { box-shadow: 0 2px 10px rgba(242, 165, 65, 0.30); }
-.btn-outline, .btn-danger {
-  background: rgba(255, 255, 255, 0.55);
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-}
-
-/* Tables: softer lines and a glassy row highlight */
-th, td { border-bottom-color: rgba(27, 31, 59, 0.07); }
-tbody tr:hover { background: rgba(255, 255, 255, 0.55); }
-
-/* Browsers without frosted-glass support get nearly solid white cards instead */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .card, .stat, .step, .feature, .role-card.light, .q-block, .transcript-box, .topnav { background: rgba(255, 255, 255, 0.94); }
-  .sidebar, .preview { background: #1B1F3B; }
-}
+@keyframes vivi-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes vivi-wave { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(18deg); } 80% { transform: rotate(-10deg); } 90% { transform: rotate(12deg); } }
+@keyframes vivi-ring { 0% { transform: scale(0.9); opacity: 0.8; } 100% { transform: scale(1.35); opacity: 0; } }
+@keyframes vivi-pop { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes vivi-blink { 50% { opacity: 0.4; } }

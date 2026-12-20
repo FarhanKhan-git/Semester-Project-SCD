@@ -62,6 +62,9 @@ class UserRepository(BaseRepository):
     def find_by_email(self, email: str):
         return self.collection.find_one({"email": email})
 
+    def find_by_recovery_email(self, email: str):
+        return self.collection.find_one({"recovery_email": email})
+
     def find_admin(self):
         return self.collection.find_one({"role": "admin"})
 
@@ -199,6 +202,25 @@ class AttemptRepository(BaseRepository):
 
 
 # ---------------------------------------------------------------------------
+# FAQs (the fixed questions and answers used by the "Ask Vivi" chatbot)
+# ---------------------------------------------------------------------------
+class FaqRepository(BaseRepository):
+    collection_name = "faqs"
+
+    def list_all(self):
+        """Every FAQ in the order it was saved."""
+        return list(self.collection.find().sort("order", 1))
+
+    def count(self):
+        return self.collection.count_documents({})
+
+    def insert_many(self, faqs: list):
+        """Save many FAQs at once (used to fill the empty collection on first start)."""
+        if faqs:
+            self.collection.insert_many(faqs)
+
+
+# ---------------------------------------------------------------------------
 # Ready-to-use repository objects. Other files import these, for example:
 #     from repositories import user_repo, exam_repo
 # ---------------------------------------------------------------------------
@@ -207,6 +229,7 @@ exam_repo = ExamRepository()
 chunk_repo = ChunkRepository()
 attempt_repo = AttemptRepository()
 reset_repo = PasswordResetRepository()
+faq_repo = FaqRepository()
 
 
 def to_object_id(value: str):
