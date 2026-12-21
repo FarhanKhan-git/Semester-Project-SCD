@@ -1,0 +1,31 @@
+PUTTING VIVAVOICE ONLINE (Vercel + MongoDB Atlas, both free)
+=====================================================================
+The laptop version does not change. Every push to "main" on GitHub updates
+the online version by itself.
+
+1. DATABASE (https://www.mongodb.com/atlas)
+   - Create a free M0 cluster. Region: AWS Mumbai (ap-south-1), because the
+     app runs in Mumbai too ("bom1" in vercel.json) and the pages stay fast.
+   - Database Access: add a user with a long password (letters and numbers).
+   - Network Access: add 0.0.0.0/0 (Vercel has no fixed address).
+   - Connect -> Drivers: copy the address  mongodb+srv://...  and replace
+     <db_password> with the password of that user.
+
+2. VERCEL (https://vercel.com)
+   - Add New -> Project -> import the GitHub repository. Change nothing.
+   - Settings -> Environment Variables:
+         MONGO_URL        the Atlas address
+         GROQ_API_KEY     your Groq key
+         ADMIN_PASSWORD   a new strong password (NOT Admin@123)
+   - Deployments -> ... -> Redeploy (new settings need a new deployment).
+
+3. WHAT IS DIFFERENT ONLINE
+   - Uploads: 4 MB instead of 20 MB.
+   - Documents and answers are processed before the page replies, because
+     Vercel can stop background threads.
+   - The first visit after a quiet time is slower.
+   - Password reset emails need Gmail settings: MAIL_MODE=smtp, SMTP_USER and
+     SMTP_PASSWORD (see backend/mailer.py). Without them the link is only
+     printed in the Vercel logs.
+
+SEE THE ONLINE DATA: open MongoDB Compass and connect with the Atlas address.

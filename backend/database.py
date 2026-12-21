@@ -17,13 +17,13 @@ writes Database(), it gets the same object and therefore the same connection.
 This avoids opening many connections to MongoDB.
 """
 
-import os
-
 from pymongo import MongoClient
+
+import config   # loads the .env file (MONGO_URL)
 
 # ---------- Settings (change these if your MongoDB is somewhere else) ----------
 # Default address of MongoDB when installed on your own computer.
-MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
+MONGO_URL = config.get_setting("MONGO_URL") or "mongodb://localhost:27017"
 DATABASE_NAME = "vivavoice"
 
 
@@ -38,7 +38,9 @@ class Database:
         if cls._instance is None:
             instance = super().__new__(cls)
             # Give up after 3 seconds if MongoDB is not running, instead of waiting forever
-            instance.client = MongoClient(MONGO_URL, serverSelectionTimeoutMS=3000)
+            # (a cloud database needs more time for the first connection)
+            wait = 15000 if MONGO_URL.startswith("mongodb+srv") else 3000
+            instance.client = MongoClient(MONGO_URL, serverSelectionTimeoutMS=wait)
             instance.db = instance.client[DATABASE_NAME]
             cls._instance = instance
         return cls._instance

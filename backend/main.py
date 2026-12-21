@@ -21,6 +21,10 @@ HOW THE BACKEND FILES WORK TOGETHER
     grader.py        -> grades answers in worker threads (Threads)
     ingestion.py     -> processes uploaded documents in a background thread (Threads)
     documents.py     -> reads PDF/DOCX/TXT files and splits them into chunks
+    embeddings.py    -> turns text into vectors with a local AI model (RAG)
+    vector_store.py  -> the vector database: saves and searches vectors in MongoDB (RAG)
+    vivi_rag.py      -> the chatbot's brain: FAQs, project notes and Groq (RAG)
+    rag_setup.py     -> prepares the RAG parts in a background thread at startup
 
 MAP OF THIS FILE (search for these headings)
     1. Settings and small helpers
@@ -40,6 +44,9 @@ import random
 import re
 import secrets
 import string
+import threading
+import time
+from collections import deque
 from pathlib import Path
 
 from fastapi import (Depends, FastAPI, File, Form, HTTPException, Request, UploadFile,
@@ -55,14 +62,16 @@ import config   # must come first: it loads the .env file
 import chatbot_client
 import ingestion
 import mailer
+import rag_setup
 from ai_engine import get_engine
 from auth import (check_password, create_token, current_user, hash_password,
-                  password_problems, require_role)
-from chatbot_server import seed_faqs, start_chatbot_server
+                  password_problems, require_role, use_saved_secret_key)
+from chatbot_server import seed_faqs, start_chatbot_server, update_old_answers
 from database import to_json
 from grader import grading_service
-from repositories import (attempt_repo, chunk_repo, exam_repo, faq_repo, reset_repo,
-                          to_object_id, user_repo)
+from repositories import (attempt_repo, chunk_repo, exam_repo, faq_repo, login_attempt_repo,
+                          reset_repo, settings_repo, to_object_id, user_repo)
+from vector_store import vector_store
 
 app = FastAPI(title="VivaVoice API")
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
@@ -74,7 +83,7 @@ FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 # Limits used by the validation below. Change a number here to change the rule.
 MIN_QUESTIONS, MAX_QUESTIONS = 3, 15          # questions per exam
 MIN_SECONDS, MAX_SECONDS = 15, 600            # time allowed per answer
-MAX_FILE_MB = 20                              # largest upload
+MAX_FILE_MB = 4 if config.ON_VERCEL else 20   # largest upload (Vercel allows 4.5 MB in total)
 MAX_ANSWER_CHARS = 5000                       # longest answer text
 DIFFICULTIES = ("Easy", "Medium", "Hard")
 ALLOWED_EXTENSIONS = (".pdf", ".docx", ".txt")
@@ -87,6 +96,11 @@ EXAM_CODE_PATTERN = r"VV-[A-Z0-9]{5}"                                    # VV-7K
 # Forgot-password settings
 RESET_MINUTES = 15          # a reset link stops working after this many minutes
 RESET_COOLDOWN_SECONDS = 60 # one reset email per account per minute
+
+# Wrong logins allowed in LOGIN_BLOCK_MINUTES, then that person has to wait
+MAX_WRONG_LOGINS = 8              # for one account from one address
+MAX_WRONG_LOGINS_PER_ADDRESS = 40 # for all accounts together (a class can share one address)
+LOGIN_BLOCK_MINUTES = 10
 
 
 def now():
@@ -145,41 +159,70 @@ def check_file_type(file_name: str):
 # ===========================================================================
 # 3. STARTUP (runs once when the server starts)
 # ===========================================================================
+def prepare_admin(admin):
+    """Create the admin the first time. With ADMIN_PASSWORD in the settings the admin
+    always has that password. Admin@123 is only for the laptop: everybody can read it
+    on GitHub, so the online version never uses it."""
+    password = config.get_setting("ADMIN_PASSWORD")
+    if password and password_problems(password):
+        print("[startup] ADMIN_PASSWORD is too weak, it needs " + ", ".join(password_problems(password)) + ".")
+        password = ""
+    if admin:
+        if password and not check_password(password, admin["password"]):
+            user_repo.set_password(admin["_id"], hash_password(password))
+            print("[startup] The admin password was changed to ADMIN_PASSWORD.")
+        return
+    if not password and config.ON_VERCEL:
+        print("[startup] No admin account: set a strong ADMIN_PASSWORD in the Vercel settings and redeploy.")
+        return
+    try:
+        user_repo.insert({
+            "name": "System Admin",
+            "email": "admin@vivavoice.local",
+            "password": hash_password(password or "Admin@123"),
+            "role": "admin",
+            "created_at": now(),
+        })
+    except DuplicateKeyError:
+        pass   # another copy of the server created it at the same moment
+
+
 @app.on_event("startup")
 def prepare_database():
     # 3a. Check that MongoDB is running
     try:
         admin = user_repo.find_admin()
     except Exception:
-        print("\n*** Cannot connect to MongoDB at mongodb://localhost:27017 ***")
-        print("*** Start the MongoDB service on your laptop, then run the server again. ***\n")
+        if config.ON_VERCEL:
+            print("*** Cannot connect to MongoDB Atlas. Check MONGO_URL in the Vercel settings and "
+                  "that Atlas allows 0.0.0.0/0 under Network Access. ***")
+        else:
+            print("\n*** Cannot connect to MongoDB at mongodb://localhost:27017 ***")
+            print("*** Start the MongoDB service on your laptop, then run the server again. ***\n")
         raise
 
     # 3a2. Show which AI engine is active (keyword / groq)
     get_engine()
 
-    # 3b. Create the default admin account the very first time
-    if not admin:
-        user_repo.insert({
-            "name": "System Admin",
-            "email": "admin@vivavoice.local",
-            "password": hash_password("Admin@123"),
-            "role": "admin",
-            "created_at": now(),
-        })
-
-    # 3c. Two accounts can never share one email (MongoDB enforces it)
+    # 3b. Two accounts can never share one email (MongoDB enforces it)
     try:
         user_repo.ensure_unique_email()
     except Exception as error:
         print("[startup] Could not create the unique email index:", error)
 
-    # 3d. Exams left in "Processing" by a server restart can never finish
-    exam_repo.mark_stuck_exams_failed()
+    # 3c. The admin account and the key that signs the logins
+    prepare_admin(admin)
+    use_saved_secret_key(settings_repo)
+
+    # 3d. Exams left in "Processing" by a server restart can never finish. On Vercel
+    #     another copy of the server may still be working on a new one.
+    exam_repo.mark_stuck_exams_failed(
+        now() - datetime.timedelta(minutes=10) if config.ON_VERCEL else None)
 
     # 3e. Let MongoDB delete expired password-reset requests by itself
     try:
         reset_repo.ensure_auto_cleanup()
+        login_attempt_repo.ensure_auto_cleanup()
     except Exception as error:
         print("[startup] Could not create the reset cleanup index:", error)
 
@@ -188,7 +231,16 @@ def prepare_database():
     added = seed_faqs(faq_repo)
     if added:
         print(f"[startup] Saved {added} chatbot FAQs in MongoDB.")
+    update_old_answers(faq_repo)
     start_chatbot_server()
+
+    # 3g. RAG: load the embedding model and create missing vectors in a thread,
+    #     so the website opens immediately
+    try:
+        chunk_repo.ensure_exam_index()
+    except Exception as error:
+        print("[startup] Could not create the chunk index:", error)
+    threading.Thread(target=rag_setup.prepare, name="rag-setup", daemon=True).start()
 
 
 # ===========================================================================
@@ -261,12 +313,27 @@ def register(body: RegisterBody):
     return {"token": create_token(str(user["_id"]), user["role"]), "user": public_user(user)}
 
 
+def client_address(request: Request) -> str:
+    """The visitor's internet address. Vercel sits in front of the app and passes it on."""
+    if config.ON_VERCEL:
+        return request.headers.get("x-real-ip", "unknown")
+    return request.client.host if request.client else "unknown"
+
+
 @app.post("/api/login")
-def login(body: LoginBody):
-    user = user_repo.find_by_email(body.email.strip().lower())
+def login(body: LoginBody, request: Request):
+    email = body.email.strip().lower()
+    address = client_address(request)
+    limits = {f"{address} {email[:254]}": MAX_WRONG_LOGINS, address: MAX_WRONG_LOGINS_PER_ADDRESS}
+    if any(login_attempt_repo.count(key, now()) >= limit for key, limit in limits.items()):
+        raise HTTPException(429, f"Too many wrong logins. Please wait {LOGIN_BLOCK_MINUTES} minutes.")
+
+    user = user_repo.find_by_email(email)
     # The same message is used for "no such email" and "wrong password" on purpose,
     # so nobody can find out which emails are registered.
     if not user or len(body.password) > 64 or not check_password(body.password, user["password"]):
+        for key in limits:
+            login_attempt_repo.add(key, now(), now() + datetime.timedelta(minutes=LOGIN_BLOCK_MINUTES))
         raise HTTPException(400, "Incorrect email or password.")
     return {"token": create_token(str(user["_id"]), user["role"]), "user": public_user(user)}
 
@@ -274,6 +341,12 @@ def login(body: LoginBody):
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     return public_user(user)
+
+
+@app.get("/api/limits")
+def limits_for_pages():
+    """The upload limit (it is smaller on Vercel), shown on the upload pages."""
+    return {"max_file_mb": MAX_FILE_MB}
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +397,10 @@ def forgot_password(body: ForgotBody, request: Request):
         expires_at=now() + datetime.timedelta(minutes=RESET_MINUTES), created_at=now())
 
     # Build the link (it opens reset-password.html) and email it IN A BACKGROUND THREAD
-    link = f"{str(request.base_url).rstrip('/')}/reset-password.html?token={token}"
+    base_url = str(request.base_url).rstrip("/")
+    if config.ON_VERCEL:
+        base_url = base_url.replace("http://", "https://", 1)
+    link = f"{base_url}/reset-password.html?token={token}"
     # The reset link goes to the recovery email (old accounts without one use the main email)
     mailer.send_in_background(
         user.get("recovery_email") or user["email"],
@@ -335,22 +411,6 @@ def forgot_password(body: ForgotBody, request: Request):
         f"{link}\n\n"
         "If you did not ask for this, you can ignore this email. Your password stays the same.\n")
     return answer
-
-
-class RecoveryLoginBody(BaseModel):
-    email: str
-    recovery_email: str
-
-
-@app.post("/api/login-recovery")
-def login_with_recovery_email(body: RecoveryLoginBody):
-    """Forgot password option 2: log in with the main email + the recovery email."""
-    email = body.email.strip().lower()
-    recovery_email = body.recovery_email.strip().lower()
-    user = user_repo.find_by_email(email)
-    if not user or not user.get("recovery_email") or user["recovery_email"] != recovery_email:
-        raise HTTPException(400, "Email and recovery email do not match.")
-    return {"token": create_token(str(user["_id"]), user["role"]), "user": public_user(user)}
 
 
 @app.post("/api/reset-password")
@@ -437,7 +497,8 @@ async def create_exam(
     # --- save the exam, then process the document in a BACKGROUND THREAD ---
     exam_id = create_exam_record(user, title, course, num_questions, difficulty,
                                  time_per_answer, file.filename)
-    ingestion.start_in_background(exam_id, file.filename, data, num_questions)
+    # (on Vercel this finishes the work first, so it must not block the other visitors)
+    await run_in_threadpool(ingestion.start_in_background, exam_id, file.filename, data, num_questions)
 
     # The browser gets this answer immediately and then checks the status
     # again every 2 seconds until it changes from "Processing" to "Active".
@@ -490,7 +551,8 @@ def delete_exam(exam_id: str, user=Depends(current_user)):
     exam = exam_repo.find_by_id(oid(exam_id))
     if not exam or (exam["owner_id"] != user["_id"] and user["role"] != "admin"):
         raise HTTPException(404, "Exam not found.")
-    chunk_repo.delete_for_exam(exam["_id"])
+    chunk_repo.delete_for_exam(exam["_id"])      # the vectors are inside the chunks
+    vector_store.forget(exam["_id"])
     attempt_repo.delete_for_exam(exam["_id"])
     exam_repo.delete(exam["_id"])
     return {"ok": True}
@@ -519,22 +581,20 @@ def summary(attempt):
 
 def start_attempt_for(exam, student):
     """Create the student's personal copy of the exam with random questions."""
-    # Pick different random chunks for every student (fairness + anti-cheating)
+    # Pick different random chunks for every student (fairness + anti-cheating).
+    # The vectors make sure that the chunks are about different topics.
     all_chunks = chunk_repo.list_for_exam(exam["_id"])
-    picked = random.sample(all_chunks, min(exam["num_questions"], len(all_chunks)))
+    picked = vector_store.pick_different(exam["_id"], all_chunks, exam["num_questions"])
 
     # Ask the AI engine (Strategy pattern) for one question per chunk
-    engine = get_engine()
-    questions = []
-    for i, c in enumerate(picked):
-        asked = [q["question"] for q in questions]   # avoid repeating a topic
-        questions.append({
-            "number": i + 1,
-            "chunk_index": c["index"],
-            "source": c["text"],
-            "question": engine.generate_question(c["text"], exam["difficulty"], asked),
-            "answer": None,
-        })
+    written = get_engine().generate_questions([c["text"] for c in picked], exam["difficulty"])
+    questions = [{
+        "number": i + 1,
+        "chunk_index": c["index"],
+        "source": c["text"],
+        "question": question,
+        "answer": None,
+    } for i, (c, question) in enumerate(zip(picked, written))]
 
     attempt_id = attempt_repo.insert({
         "exam_id": exam["_id"],
@@ -597,15 +657,16 @@ async def start_practice(
                                  num_questions, difficulty, 120, file.filename, practice=True)
 
     # Practice has to wait for the chunks (the exam starts at once), so the
-    # processing runs here and now instead of in a background thread.
-    ingestion.process_document(exam_id, file.filename, data, num_questions)
+    # request waits for the processing. It runs in a worker thread, so other
+    # visitors are not blocked meanwhile.
+    await run_in_threadpool(ingestion.process_document, exam_id, file.filename, data, num_questions)
 
     exam = exam_repo.find_by_id(exam_id)
     if exam["status"] != "Active":
         reason = exam.get("error", "The document could not be processed.")
         exam_repo.delete(exam_id)
         raise HTTPException(400, reason)
-    return {"attempt_id": start_attempt_for(exam, user)}
+    return {"attempt_id": await run_in_threadpool(start_attempt_for, exam, user)}
 
 
 def get_attempt(attempt_id, user):
@@ -670,7 +731,8 @@ def submit_answer(attempt_id: str, body: AnswerBody, user=Depends(current_user))
     # 2) Hand the grading job to the thread pool and reply immediately.
     #    The worker thread saves the score a moment later (see grader.py).
     grading_service.submit(attempt["_id"], index, answer, attempt["questions"][index]["source"],
-                           attempt["questions"][index]["question"])
+                           attempt["questions"][index]["question"],
+                           exam["_id"], attempt["questions"][index]["chunk_index"])
     return {"ok": True}
 
 
@@ -791,12 +853,23 @@ def delete_user(user_id: str, user=Depends(current_user)):
 # cannot open a raw TCP socket, so this route passes each question on to the
 # chatbot socket server (chatbot_server.py) as a socket CLIENT and sends the
 # answer back to the page. Anyone can use it, no login needed.
+CHAT_MESSAGES_PER_MINUTE = 20   # for one open chat
+
+
 @app.websocket("/ws/chat")
 async def chat(websocket: WebSocket):
     await websocket.accept()
+    times = deque()              # when the last messages arrived
     try:
         while True:
             question = (await websocket.receive_text())[:chatbot_client.MAX_QUESTION_CHARS]
+            while times and time.monotonic() - times[0] > 60:
+                times.popleft()
+            if len(times) >= CHAT_MESSAGES_PER_MINUTE:
+                await websocket.send_json({"answer": "That was a lot of questions! Please wait a minute.",
+                                           "question": None, "suggestions": []})
+                continue
+            times.append(time.monotonic())
             try:
                 # ask() waits on a socket, so run it in a worker thread (keeps the server responsive)
                 reply = await run_in_threadpool(chatbot_client.ask, question)

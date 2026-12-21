@@ -4,9 +4,10 @@ SOCKETS (server side): the "Ask Vivi" FAQ chatbot server.
 
 WHAT IT DOES
 ------------
-Vivi answers questions about VivaVoice with FIXED answers. The answers are
-saved in MongoDB (the "faqs" collection). The first time the server starts,
-that collection is filled from faqs.json.
+Vivi answers questions about VivaVoice. Known questions get FIXED answers from
+MongoDB (the "faqs" collection, filled from faqs.json the first time). When the
+website runs, vivi_rag.py adds the RAG part: search by meaning and answers
+written by Groq. FaqBot below is the simple version that always works.
 
 HOW THE PARTS TALK TO EACH OTHER
 --------------------------------
@@ -76,8 +77,18 @@ def seed_faqs(repo, path: Path = FAQ_FILE) -> int:
     if repo.count() > 0:
         return 0
     faqs = [dict(faq, order=i) for i, faq in enumerate(load_faq_file(path))]
+    for faq in faqs:
+        faq.pop("old_answer", None)
     repo.insert_many(faqs)
     return len(faqs)
+
+
+def update_old_answers(repo, path: Path = FAQ_FILE):
+    """Some answers in faqs.json were rewritten ("old_answer" is the earlier text).
+    Update them in MongoDB too, but never an answer that you edited yourself."""
+    for faq in load_faq_file(path):
+        if "old_answer" in faq:
+            repo.replace_answer(faq["question"], faq["old_answer"], faq["answer"])
 
 
 def load_faqs_from_database():
@@ -127,18 +138,28 @@ class FaqBot:
         A keyword match counts 1, a word from the FAQ question counts 0.5."""
         return len(said & self._keyword_stems[index]) + 0.5 * len(said & self._question_stems[index])
 
+    @staticmethod
+    def small_talk(question: str):
+        """Return "greeting", "thanks" or None (a real question)."""
+        words = set(re.findall(r"[a-z]+", question.lower()))
+        if not question or (words and words <= GREETINGS | STOP_WORDS):
+            return "greeting"
+        if words and words <= THANKS | STOP_WORDS:
+            return "thanks"
+        return None
+
     def find_answer(self, question: str) -> dict:
         """Return {"answer", "question", "suggestions"} for the user's question."""
         question = (question or "").strip()[:MAX_QUESTION_CHARS]
-        raw_words = set(re.findall(r"[a-z]+", question.lower()))
         said = {stem(w) for w in words_of(question)}
 
         # 1. Greetings and thanks get a friendly fixed reply
-        if not question or (raw_words and raw_words <= GREETINGS | STOP_WORDS):
+        kind = self.small_talk(question)
+        if kind == "greeting":
             return {"answer": f"Hi, I'm {BOT_NAME}, the VivaVoice assistant! Ask me anything about the project, "
                               "or tap one of the questions below.",
                     "question": None, "suggestions": self.suggestions()}
-        if raw_words and raw_words <= THANKS | STOP_WORDS:
+        if kind == "thanks":
             return {"answer": "You're welcome! Ask me anything else about VivaVoice.",
                     "question": None, "suggestions": self.suggestions()}
 
@@ -233,6 +254,11 @@ def start_chatbot_server():
         _server = ChatbotServer(FaqBot(load_faqs_from_database()))
         if not _server.start():
             _server = None
+    return _server
+
+
+def current_server():
+    """The running server, or None (its port was busy)."""
     return _server
 
 

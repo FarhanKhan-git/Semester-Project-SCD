@@ -29,7 +29,7 @@
               <label class="dropzone" for="file">
                 <input type="file" id="file" accept=".pdf,.docx,.txt" required>
                 <strong>Click to choose a PDF, DOCX or TXT file</strong>
-                <span class="small muted">Maximum size 20 MB. Questions will come only from this document.</span>
+                <span class="small muted">Maximum size <span id="maxSize">20 MB</span>. Questions will come only from this document.</span>
                 <div class="file-name" id="fileName"></div>
               </label>
             </div>
@@ -122,6 +122,8 @@
       document.getElementById("fileName").textContent = file ? file.name : "";
     });
 
+    loadUploadLimit();
+
     // ---------- 3. Check the form in the browser (the server checks it again) ----------
     // Returns an error message, or "" when everything is fine.
     function checkForm() {
@@ -130,7 +132,7 @@
       const count = Number(document.getElementById("numQuestions").value);
       if (!file) return "Please choose a document.";
       if (!/\.(pdf|docx|txt)$/i.test(file.name)) return "Only PDF, DOCX or TXT files are allowed.";
-      if (file.size > 20 * 1024 * 1024) return "The file is larger than 20 MB.";
+      if (file.size > maxFileMb * 1024 * 1024) return `The file is larger than ${maxFileMb} MB.`;
       if (!title) return "Exam title cannot be empty.";
       if (title.length > 100) return "Exam title must be at most 100 characters.";
       if (!Number.isInteger(count) || count < 3 || count > 15) return "Number of questions must be a whole number from 3 to 15.";

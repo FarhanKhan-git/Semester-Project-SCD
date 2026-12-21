@@ -1,0 +1,29 @@
+# Used by VERCEL only. On the laptop: pip install -r backend/requirements.txt
+[project]
+name = "vivavoice"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pymongo>=4.10",
+    "python-multipart",
+    "pymupdf<2",          # version 2 installs many extra packages (Vercel allows 500 MB)
+    "python-docx",
+    "bcrypt",
+    "pyjwt",
+    "numpy",
+    "onnxruntime",
+    "tokenizers",
+]
+
+[tool.vercel]
+entrypoint = "app:app"
+
+# Puts the embedding model into the deployment, so it is never downloaded while the app runs
+[tool.vercel.scripts]
+build = "python backend/embeddings.py"
+
+# The pages are sent by the app itself, exactly like on the laptop
+[tool.vercel.fastapi.static]
+cdn = false

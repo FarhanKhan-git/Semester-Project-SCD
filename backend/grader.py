@@ -28,8 +28,10 @@ Python tools used:
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
 
+import config
 from ai_engine import get_engine
 from repositories import attempt_repo
+from vector_store import vector_store
 
 # How many answers can be graded at the same time (change here)
 WORKER_THREADS = 4
@@ -50,9 +52,14 @@ class GradingService:
         self._lock = threading.Lock()
 
     # ----- Called from main.py (the web request thread) -----
-    def submit(self, attempt_id, question_index: int, answer: str, source_text: str, question: str = ""):
+    def submit(self, attempt_id, question_index: int, answer: str, source_text: str, question: str = "",
+               exam_id=None, chunk_index: int = None):
         """Queue one grading job and return straight away."""
-        future = self._pool.submit(self._grade_one, attempt_id, question_index, answer, source_text, question)
+        if config.ON_VERCEL:        # no background work there: grade now (see config.py)
+            self._grade_one(attempt_id, question_index, answer, source_text, question, exam_id, chunk_index)
+            return
+        future = self._pool.submit(self._grade_one, attempt_id, question_index, answer, source_text, question,
+                                   exam_id, chunk_index)
         with self._lock:                                   # only one thread at a time here
             self._pending.setdefault(attempt_id, []).append(future)
 
@@ -69,9 +76,12 @@ class GradingService:
             return sum(1 for f in self._pending.get(attempt_id, []) if not f.done())
 
     # ----- Runs INSIDE a worker thread -----
-    def _grade_one(self, attempt_id, question_index: int, answer: str, source_text: str, question: str = ""):
+    def _grade_one(self, attempt_id, question_index: int, answer: str, source_text: str, question: str = "",
+                   exam_id=None, chunk_index: int = None):
+        # RAG: find other passages of the document that belong to this question
+        related = vector_store.related(exam_id, question, skip_index=chunk_index) if exam_id and answer else []
         try:
-            result = get_engine().grade_answer(answer, source_text, question)
+            result = get_engine().grade_answer(answer, source_text, question, [r["text"] for r in related])
             fields = {
                 "ai_score": result["score"],
                 "final_score": result["score"],
@@ -79,6 +89,8 @@ class GradingService:
                 "reason": result["reason"],
                 "graded_by": result.get("engine", ""),   # which engine graded (visible in Compass)
                 "grading": "Done",
+                # Shown on the result page. Only an AI engine reads them, not the keyword engine.
+                "related": [] if result.get("engine", "").startswith("keyword") else related,
             }
         except Exception as error:
             # If grading crashes (for example the AI service is offline) the

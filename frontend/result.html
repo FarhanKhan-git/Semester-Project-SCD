@@ -108,6 +108,13 @@
 
           <div class="q-label">Source from the document (section ${q.chunk_index + 1})</div>
           <div class="q-text q-source">${escapeHtml(q.source)}</div>
+          ${(q.related || []).length ? `
+          <details class="mt-16">
+            <summary class="small">Related sections also used for grading (${q.related.length})</summary>
+            ${q.related.map(s => `
+            <div class="q-label">Section ${s.index + 1} (${Math.round(s.similarity * 100)}% similar)</div>
+            <div class="q-text">${escapeHtml(s.text)}</div>`).join("")}
+          </details>` : ""}
 
           ${r.can_override && answered ? `
           <div class="override">

@@ -35,6 +35,8 @@ from abc import ABC, abstractmethod
 from email.message import EmailMessage
 from pathlib import Path
 
+import config
+
 # Folder where ConsoleMailer saves the emails it "sends"
 OUTBOX = Path(__file__).resolve().parent / "outbox"
 
@@ -66,6 +68,8 @@ class ConsoleMailer(Mailer):
         print("=" * 70 + "\n")
 
         # Also save it as a file, so it can be opened and shown later
+        if config.ON_VERCEL:
+            return          # the online version cannot save files, only the log has it
         OUTBOX.mkdir(exist_ok=True)
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         safe_name = re.sub(r"[^a-zA-Z0-9]+", "_", to)
@@ -138,6 +142,8 @@ def send_in_background(to: str, subject: str, body: str):
         except Exception as error:
             print(f"[mailer] Could not send the email to {to}: {error}")
 
+    if config.ON_VERCEL:            # no background work there: send it now (see config.py)
+        return work()
     thread = threading.Thread(target=work, name="mailer", daemon=True)
     thread.start()
     return thread

@@ -33,6 +33,12 @@ VivaVoice/
     auth.py                 Password hashing (bcrypt) and login tokens (JWT)
     documents.py            Reads PDF/DOCX/TXT and splits it into chunks (RAG step 1)
     ai_engine.py            STRATEGY + FACTORY: KeywordEngine (offline) and GroqEngine (LLM)
+    embeddings.py           RAG: turns text into vectors with a local AI model
+    vector_store.py         RAG: vector database (saves + searches vectors in MongoDB)
+    vivi_rag.py             RAG: how Vivi finds and writes her answers
+    rag_setup.py            RAG: prepares everything in a background thread at startup
+    knowledge.md            Project notes that Vivi may use (edit this to teach her more)
+    models/                 The embedding model (65 MB, downloaded once, not on GitHub)
     config.py               Reads the secret settings from the .env file
     grader.py               THREADS: a pool of worker threads that grade answers
     ingestion.py            THREADS: a background thread that processes uploaded documents
@@ -42,12 +48,22 @@ VivaVoice/
     faqs.json               Starting FAQ questions/answers (copied into MongoDB once)
     requirements.txt        Python packages to install
  
+  DEPLOY.txt                How to put the project online (Vercel + MongoDB Atlas)
+  app.py, pyproject.toml, vercel.json, .python-version
+                            Used by Vercel only
+  VivaVoice.exe             Double-click to start the project and open the browser
+  launcher/
+    run_vivavoice.py        The program inside VivaVoice.exe
+    build_exe.py            Builds VivaVoice.exe again
+    vivavoice.ico           Its icon
+ 
   tests/                    Unit tests (Python unittest, like JUnit in Java)
     test_auth.py            Password rules, hashing, login tokens, roles
     test_documents.py       Reading files, splitting into chunks
     test_ai_engine.py       Keyword helpers, KeywordEngine, AIEngineFactory
     test_validation.py      Input checks + API calls (register, login)
     test_repositories.py    Database commands (MongoDB is mocked)
+    test_rag.py             Vectors, search, question writing, grading, Vivi's RAG
     test_chatbot.py         FAQ matching + real socket client/server + WebSocket
  
   sample/
@@ -72,6 +88,15 @@ ONE-TIME SETUP (Windows)
  
 RUNNING THE PROJECT (every time)
 ---------------------------------------------------------------------
+EASIEST: double-click VivaVoice.exe. The browser opens by itself after a few
+seconds. Close the black window to stop. Python is not needed for this, but
+MongoDB must be installed and running. Keep the .exe in this folder, because
+it reads "backend", "frontend" and ".env" from here.
+Build it again only after adding a new Python package:
+       pip install pyinstaller
+       python launcher/build_exe.py
+ 
+OR FROM THE TERMINAL:
 1. (If you use a conda environment) activate it first:
        conda activate <your-environment-name>
    Then open a terminal inside the "backend" folder and run:
@@ -86,7 +111,7 @@ RUNNING THE PROJECT (every time)
  
 Default admin account (created automatically the first time):
        Email:    admin@vivavoice.local
-       Password: Admin@123
+       Password: Admin@123   (or your own ADMIN_PASSWORD from the .env file)
  
  
 THE .env FILE (secret keys, stays on your laptop, never pushed to GitHub)
@@ -102,6 +127,28 @@ If Groq fails (no internet, wrong key, free limit reached) the exam is NOT
 affected: that answer is graded by the offline keyword engine instead.
 In MongoDB Compass each graded question shows "graded_by": "groq" or
 "keyword (fallback)".
+
+
+RAG AND THE VECTOR DATABASE (all local, except Groq)
+---------------------------------------------------------------------
+ 1. Upload      the document is split into chunks of about 120 words
+ 2. Embedding   a small model on this computer (bge-small-en-v1.5) turns each
+                chunk into 384 numbers that describe its meaning
+ 3. Store       text + vector are saved together in MongoDB ("chunks")
+ 4. Retrieve    the vectors of the exam are compared with the question
+                (cosine similarity with NumPy, a few milliseconds)
+ 5. Generate    Groq writes questions, grades and Vivi's answers from ONLY the
+                text that was found
+ - First start: the model (65 MB) is downloaded one time into backend/models/.
+   To do it by hand:  cd backend   then   python embeddings.py
+ - Exams created earlier get their vectors automatically.
+ - The terminal prints "[rag] Vector search is ready." when it is on. If the
+   model or Groq is missing, the simple keyword methods are used instead.
+ - Teach Vivi more: add a "# Title" and a text to backend/knowledge.md and
+   restart. Never write passwords there, because Vivi repeats what it says.
+ - Vivi never searches exam documents, so she cannot help anyone cheat.
+ - MongoDB's own $vectorSearch is not used because it needs an extra program
+   (mongot) that MongoDB does not make for Windows.
 
 
 FORGOT PASSWORD
@@ -127,6 +174,7 @@ Strategy    ai_engine.py      KeywordEngine / GeminiEngine are interchangeable
 Factory     ai_engine.py      AIEngineFactory builds the engine from a name
 Facade      js/app.js         api() hides fetch, tokens and errors
 Threads     ingestion.py      document processing in a background Thread
+            vector_store.py   one worker that creates vectors
             grader.py         answers graded by a ThreadPoolExecutor (4 workers)
             mailer.py         reset emails sent in a background thread
             chatbot_server.py one thread per connected chatbot client
@@ -151,7 +199,8 @@ and the last line should be  OK.
 ---------------------------------------------------------------------
 Click the round chat button in the bottom-right corner of any page (it is
 hidden in the exam room so it cannot cover the mic). Vivi answers questions
-about VivaVoice with FIXED answers saved in MongoDB.
+about VivaVoice: known questions get FIXED answers saved in MongoDB, other
+project questions are answered by Groq from backend/knowledge.md (RAG).
  
    Browser --WebSocket /ws/chat--> FastAPI (8000) --TCP socket--> chatbot server (9000)
  
@@ -191,9 +240,12 @@ Open MongoDB Compass -> connect to mongodb://localhost:27017
    users      examiners, students and the admin (passwords are hashed)
    password_resets   (created automatically) one-time reset links, stored as hashes
    exams      exam settings, exam code, document name
-   chunks     the document split into small sections (RAG)
+   chunks     the document split into small sections, each with its vector (RAG)
+   knowledge  Vivi's project notes with their vectors
    attempts   each student's questions, answers, scores and flags
    faqs       the "Ask Vivi" chatbot questions and answers
+   settings   the random key that signs the logins
+   login_attempts   wrong logins of the last 10 minutes (deleted automatically)
  
  
 IMPORTANT NOTES
@@ -201,8 +253,8 @@ IMPORTANT NOTES
 - AI: backend/ai_engine.py has two working engines. KeywordEngine uses
   simple keyword rules and works offline. GroqEngine sends ONLY the chunk
   of your document to a free LLM and asks for a question or a grade, so
-  questions stay grounded in the document. Next phase: embeddings and
-  vector search for the chunks.
+  questions stay grounded in the document. When grading it also gets the most
+  related chunks from the vector search.
 - YOUR EXISTING DATA: the users and exams are stored in MongoDB on your
   laptop, not in this folder, so replacing the project folder does not
   delete them.

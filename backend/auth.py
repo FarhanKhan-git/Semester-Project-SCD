@@ -8,7 +8,7 @@ Handles passwords and login tokens.
 """
  
 import datetime
-import os
+import secrets
 
 import bcrypt
 import jwt
@@ -20,12 +20,21 @@ from repositories import user_repo
  
 # ---------- Settings ----------
 # SECRET_KEY: private text used to sign login tokens. Only the server knows it,
-#             so nobody can fake a token. Move it to a .env file before a real launch.
+#             so nobody can fake a token. It comes from the .env file. If it is not
+#             set there, main.py creates a random one and keeps it in MongoDB.
 # TOKEN_HOURS: how long a login stays valid (12 hours, then log in again).
-SECRET_KEY = os.environ.get("SECRET_KEY", "change-this-secret-key-before-deployment")   # set SECRET_KEY in .env
+SECRET_KEY = config.get_setting("SECRET_KEY") or secrets.token_urlsafe(48)
 TOKEN_HOURS = 12
  
  
+def use_saved_secret_key(settings_repo):
+    """Without SECRET_KEY in the .env file: use the random key saved in MongoDB, so
+    logins stay valid after a restart and every copy of the server uses the same key."""
+    global SECRET_KEY
+    if not config.get_setting("SECRET_KEY"):
+        SECRET_KEY = settings_repo.get_or_create("secret_key", secrets.token_urlsafe(48))
+
+
 def password_problems(password: str):
     """Password rule: at least 8 characters, one uppercase letter,
     one number and one special character. Returns what is missing."""
