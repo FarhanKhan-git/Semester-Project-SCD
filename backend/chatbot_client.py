@@ -20,7 +20,7 @@ import socket
 
 from chatbot_server import HOST, MAX_QUESTION_CHARS, PORT
 
-TIMEOUT_SECONDS = 5   # give up if the server does not answer in time
+TIMEOUT_SECONDS = 35   # Groq can need a moment (its own limits are shorter than this)
 
 
 def ask(question: str, host: str = HOST, port: int = PORT, timeout: float = TIMEOUT_SECONDS) -> dict:

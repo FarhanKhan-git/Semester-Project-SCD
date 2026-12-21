@@ -23,6 +23,7 @@ delete), and four small classes that inherit from it and add their own methods.
 """
 
 from bson import ObjectId
+from pymongo import ReplaceOne, ReturnDocument, UpdateOne
 
 from database import Database
 
@@ -132,11 +133,15 @@ class ExamRepository(BaseRepository):
         """Update an exam only if it belongs to this examiner."""
         self.collection.update_one({"_id": exam_id, "owner_id": owner_id}, {"$set": fields})
 
-    def mark_stuck_exams_failed(self):
+    def mark_stuck_exams_failed(self, created_before=None):
         """If the server was stopped while a document was still processing,
-        that background thread died. Mark those exams as Failed."""
+        that background thread died. Mark those exams as Failed.
+        created_before: leave newer exams alone (another server may be working on them)."""
+        query = {"status": "Processing"}
+        if created_before:
+            query["created_at"] = {"$lt": created_before}
         self.collection.update_many(
-            {"status": "Processing"},
+            query,
             {"$set": {"status": "Failed", "error": "The server restarted while processing. Please delete this exam and upload the document again."}})
 
 
@@ -151,10 +156,33 @@ class ChunkRepository(BaseRepository):
             [{"exam_id": exam_id, "index": i, "text": piece} for i, piece in enumerate(pieces)])
 
     def list_for_exam(self, exam_id):
-        return list(self.collection.find({"exam_id": exam_id}))
+        """The text chunks, without their vectors (smaller and faster)."""
+        return list(self.collection.find({"exam_id": exam_id}, {"embedding": 0}))
 
     def delete_for_exam(self, exam_id):
         self.collection.delete_many({"exam_id": exam_id})
+
+    # ----- Vectors (see vector_store.py) -----
+    def ensure_exam_index(self):
+        """Lets MongoDB jump straight to the chunks of one exam."""
+        self.collection.create_index([("exam_id", 1), ("index", 1)])
+
+    def list_with_vectors(self, exam_id):
+        return list(self.collection.find({"exam_id": exam_id}).sort("index", 1))
+
+    def list_without_vector(self, exam_id, model: str):
+        """Chunks that have no vector from this embedding model yet."""
+        return list(self.collection.find({"exam_id": exam_id, "embedding_model": {"$ne": model}}, {"text": 1}))
+
+    def exams_without_vectors(self, model: str):
+        return self.collection.distinct("exam_id", {"embedding_model": {"$ne": model}})
+
+    def save_vectors(self, vectors: list, model: str):
+        """vectors: a list of (chunk id, vector) pairs, saved in one request."""
+        if vectors:
+            self.collection.bulk_write(
+                [UpdateOne({"_id": chunk_id}, {"$set": {"embedding": vector, "embedding_model": model}})
+                 for chunk_id, vector in vectors], ordered=False)
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +247,60 @@ class FaqRepository(BaseRepository):
         if faqs:
             self.collection.insert_many(faqs)
 
+    def replace_answer(self, question: str, old_answer: str, new_answer: str):
+        """Update a built-in answer, but only if nobody edited it."""
+        self.collection.update_one({"question": question, "answer": old_answer}, {"$set": {"answer": new_answer}})
+
+
+# ---------------------------------------------------------------------------
+# Knowledge (project notes + FAQs with their vectors, used by Vivi)
+# ---------------------------------------------------------------------------
+class KnowledgeRepository(BaseRepository):
+    collection_name = "knowledge"
+
+    def list_all(self):
+        return list(self.collection.find())
+
+    def sync(self, new: list, keep_ids: list):
+        """Save the new notes and delete the ones that no longer exist."""
+        if new:
+            self.collection.bulk_write([ReplaceOne({"_id": n["_id"]}, n, upsert=True) for n in new])
+        self.collection.delete_many({"_id": {"$nin": keep_ids}})
+
+
+# ---------------------------------------------------------------------------
+# Settings (values the server creates by itself, e.g. the login secret key)
+# ---------------------------------------------------------------------------
+class SettingsRepository(BaseRepository):
+    collection_name = "settings"
+
+    def get_or_create(self, name: str, new_value: str):
+        """The saved value, or save new_value first. It is one single database step,
+        so two servers starting together still end up with the same value."""
+        return self.collection.find_one_and_update(
+            {"_id": name}, {"$setOnInsert": {"value": new_value}},
+            upsert=True, return_document=ReturnDocument.AFTER)["value"]
+
+
+# ---------------------------------------------------------------------------
+# Wrong logins (stops someone from trying thousands of passwords)
+# ---------------------------------------------------------------------------
+class LoginAttemptRepository(BaseRepository):
+    collection_name = "login_attempts"
+
+    def count(self, key: str, now):
+        attempt = self.collection.find_one({"_id": key, "expires_at": {"$gt": now}})
+        return attempt["count"] if attempt else 0
+
+    def add(self, key: str, now, expires_at):
+        """Count one more wrong login. The count starts again after it expired."""
+        self.collection.delete_one({"_id": key, "expires_at": {"$lte": now}})
+        self.collection.update_one({"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"expires_at": expires_at}},
+                                   upsert=True)
+
+    def ensure_auto_cleanup(self):
+        self.collection.create_index("expires_at", expireAfterSeconds=0)
+
 
 # ---------------------------------------------------------------------------
 # Ready-to-use repository objects. Other files import these, for example:
@@ -230,6 +312,9 @@ chunk_repo = ChunkRepository()
 attempt_repo = AttemptRepository()
 reset_repo = PasswordResetRepository()
 faq_repo = FaqRepository()
+knowledge_repo = KnowledgeRepository()
+settings_repo = SettingsRepository()
+login_attempt_repo = LoginAttemptRepository()
 
 
 def to_object_id(value: str):

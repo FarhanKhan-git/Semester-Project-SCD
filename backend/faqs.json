@@ -17,7 +17,8 @@
   {
     "question": "I forgot my password. What do I do?",
     "keywords": ["forgot", "reset", "recover", "recovery", "lost", "change", "password"],
-    "answer": "On the login page click 'Forgot password?'. Enter your email and a one-time reset link is sent to your recovery email. The link works once and expires after 15 minutes. You can also log in with your main email plus your recovery email."
+    "answer": "On the login page click 'Forgot password?'. Enter your email and a one-time reset link is sent to your recovery email. The link works once and expires after 15 minutes.",
+    "old_answer": "On the login page click 'Forgot password?'. Enter your email and a one-time reset link is sent to your recovery email. The link works once and expires after 15 minutes. You can also log in with your main email plus your recovery email."
   },
   {
     "question": "What roles are there?",
@@ -32,7 +33,8 @@
   {
     "question": "Which files can I upload?",
     "keywords": ["file", "files", "upload", "pdf", "docx", "txt", "format", "size", "document"],
-    "answer": "You can upload PDF, DOCX or TXT files up to 20 MB. The text is split into sections of about 120 words, and each question is made from one of those sections."
+    "answer": "You can upload PDF, DOCX or TXT files up to 20 MB (4 MB on the online version). The text is split into sections of about 120 words, and each question is made from one of those sections.",
+    "old_answer": "You can upload PDF, DOCX or TXT files up to 20 MB. The text is split into sections of about 120 words, and each question is made from one of those sections."
   },
   {
     "question": "How does a student join an exam?",
@@ -52,7 +54,8 @@
   {
     "question": "How are answers graded?",
     "keywords": ["grade", "graded", "grading", "score", "mark", "marks", "check", "ai", "evaluate"],
-    "answer": "Every answer gets a score from 0 to 10: 7 or more is Correct, 4 to 6 is Partially Correct and below 4 is Incorrect. Grading is done by the AI engine (the Groq LLM, or the offline keyword engine as a backup) against the exact document section the question came from. Worker threads grade in the background, so you never wait between questions."
+    "answer": "Every answer gets a score from 0 to 10: 7 or more is Correct, 4 to 6 is Partially Correct and below 4 is Incorrect. The AI (Groq, or the offline keyword engine as a backup) compares your answer with the document section the question came from. Groq also reads the most related sections found by the vector search. Worker threads grade in the background, so you never wait between questions.",
+    "old_answer": "Every answer gets a score from 0 to 10: 7 or more is Correct, 4 to 6 is Partially Correct and below 4 is Incorrect. Grading is done by the AI engine (the Groq LLM, or the offline keyword engine as a backup) against the exact document section the question came from. Worker threads grade in the background, so you never wait between questions."
   },
   {
     "question": "Are questions only from the uploaded document?",
@@ -87,7 +90,8 @@
   {
     "question": "Which technologies does VivaVoice use?",
     "keywords": ["technology", "technologies", "stack", "built", "python", "fastapi", "mongodb", "database", "language"],
-    "answer": "The backend is Python with FastAPI and a local MongoDB database. The frontend is plain HTML, CSS and JavaScript. AI questions and grading use the Groq LLM with an offline keyword engine as a backup, and voice uses the Web Speech API."
+    "answer": "The backend is Python with FastAPI. A local MongoDB stores the data and the vectors, the bge-small embedding model runs on the computer itself with onnxruntime, and NumPy does the vector search. The frontend is plain HTML, CSS and JavaScript. Groq writes and grades questions with an offline keyword engine as a backup, and voice uses the Web Speech API.",
+    "old_answer": "The backend is Python with FastAPI and a local MongoDB database. The frontend is plain HTML, CSS and JavaScript. AI questions and grading use the Groq LLM with an offline keyword engine as a backup, and voice uses the Web Speech API."
   },
   {
     "question": "Which design patterns are used?",
@@ -97,6 +101,7 @@
   {
     "question": "How does this chatbot work?",
     "keywords": ["chatbot", "vivi", "bot", "socket", "sockets", "faq", "chat", "server", "client"],
-    "answer": "I'm Vivi! My answers are saved in MongoDB. A socket server on its own port (9000) loads them and starts one thread for each connected client. Your browser talks to the FastAPI server through a WebSocket, and FastAPI connects to my socket server as a client to get the answer."
+    "answer": "I'm Vivi! I compare the meaning of your question with my saved answers using vectors. If a saved answer fits, you get it straight away. If not, I find the closest project notes and the Groq AI writes an answer using only those notes. Your browser talks to FastAPI through a WebSocket, and FastAPI asks my socket server on port 9000.",
+    "old_answer": "I'm Vivi! My answers are saved in MongoDB. A socket server on its own port (9000) loads them and starts one thread for each connected client. Your browser talks to the FastAPI server through a WebSocket, and FastAPI connects to my socket server as a client to get the answer."
   }
 ]

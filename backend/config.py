@@ -59,3 +59,8 @@ def is_real_key(value: str) -> bool:
 
 # Runs once, the first time any file does "import config"
 load_env()
+
+# True on Vercel (it sets VERCEL=1). There the app runs in short-lived copies, and a
+# background thread may be frozen as soon as the page has its reply. So on Vercel the
+# slow jobs (document, grading, email) are finished BEFORE the reply is sent.
+ON_VERCEL = bool(get_setting("VERCEL"))

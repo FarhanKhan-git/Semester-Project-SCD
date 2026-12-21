@@ -3,3 +3,6 @@ __pycache__/
 .env
 .vscode/
 backend/outbox/
+backend/models/
+VivaVoice.exe
+build/

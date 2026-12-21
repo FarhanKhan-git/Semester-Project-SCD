@@ -66,9 +66,23 @@ class SplitIntoChunksTest(unittest.TestCase):
             self.assertGreaterEqual(len(chunk.split()), 25)
 
     def test_no_words_are_lost(self):
-        text = make_sentences(40)
+        for count in range(3, 60):        # every possible length of the last chunk
+            text = make_sentences(count)
+            chunks = documents.split_into_chunks(text)
+            words = list(dict.fromkeys(" ".join(chunks).split()))    # without the overlap
+            self.assertEqual(words, text.split())
+
+    def test_next_chunk_starts_with_the_last_sentence_of_the_one_before(self):
+        chunks = documents.split_into_chunks(make_sentences(40))
+        for before, after in zip(chunks, chunks[1:]):
+            last_sentence = before.split(". ")[-1]
+            self.assertTrue(after.startswith(last_sentence))
+
+    def test_text_without_full_stops_is_still_split(self):
+        text = " ".join(f"word{i}" for i in range(500))
         chunks = documents.split_into_chunks(text)
-        self.assertEqual(" ".join(chunks).split(), text.split())
+        self.assertGreaterEqual(len(chunks), 4)
+        self.assertEqual(" ".join(chunks), text)
 
     def test_sentences_are_never_cut_in_half(self):
         for chunk in documents.split_into_chunks(make_sentences(40)):

@@ -6,4 +6,7 @@ pymupdf
 python-docx
 bcrypt
 pyjwt
+numpy
+onnxruntime
+tokenizers
 httpx   # only needed to run the unit tests (FastAPI TestClient)

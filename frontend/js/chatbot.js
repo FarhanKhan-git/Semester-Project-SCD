@@ -105,7 +105,8 @@
     };
 
     socket.onclose = () => {
-      statusText.textContent = "Offline · reopen to retry";
+      // The online version closes a quiet chat after some minutes. send() connects again.
+      statusText.textContent = "Paused · ask to continue";
       root.classList.remove("vivi-online");
       if (typing) { typing.remove(); typing = null; addMessage("Vivi is offline right now. Please try again.", "bot"); }
     };
@@ -126,6 +127,7 @@
     panel.hidden = !open;
     root.classList.toggle("vivi-open", open);
     if (open) { connect(); input.focus(); }
+    else if (socket && !typing) socket.close();     // nobody is chatting: free the connection
   }
 
   $("viviLauncher").onclick = () => toggle(panel.hidden);

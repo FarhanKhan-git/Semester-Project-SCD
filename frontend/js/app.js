@@ -64,6 +64,15 @@ async function api(path, options = {}) {
   return data;
 }
  
+// The largest upload the server accepts, in MB (it is smaller on the online version).
+// Also writes it into the element with id "maxSize" on the upload pages.
+let maxFileMb = 20;
+async function loadUploadLimit() {
+  try { maxFileMb = (await api("/api/limits")).max_file_mb || maxFileMb; } catch (error) { /* keep 20 */ }
+  const label = document.getElementById("maxSize");
+  if (label) label.textContent = maxFileMb + " MB";
+}
+
 // ---------- 3. Page protection ----------
 // Call at the top of every page. Pass the role that is allowed to see the page.
 function requireLogin(role) {

@@ -14,6 +14,10 @@ import pymupdf    # PyMuPDF, reads .pdf files
 
 # A chunk grows until it has about this many words. Change it to make chunks bigger or smaller.
 CHUNK_WORDS = 120
+# The last sentence of a chunk is repeated at the start of the next one (if it is not
+# longer than this), so an idea that crosses the border is never cut in half.
+OVERLAP_WORDS = 30
+MIN_CHUNK_WORDS = 25   # smaller pieces cannot make a good question
 
 
 # ---------- Reading the uploaded file ----------
@@ -32,20 +36,33 @@ def extract_text(filename: str, data: bytes) -> str:
 
 
 # ---------- Cutting the text into chunks ----------
+def split_into_sentences(text: str):
+    """Sentences of the text. Text without full stops (tables, lists) is cut
+    every CHUNK_WORDS words, so one "sentence" can never become a giant chunk."""
+    sentences = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        words = sentence.split()
+        for start in range(0, len(words), CHUNK_WORDS):
+            sentences.append(" ".join(words[start:start + CHUNK_WORDS]))
+    return sentences
+
+
 def split_into_chunks(text: str):
-    """Split the text into sentences, then group sentences until a chunk
-    reaches about CHUNK_WORDS words."""
-    text = re.sub(r"\s+", " ", text).strip()
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-
-    chunks, current = [], []
-    for sentence in sentences:
+    """Group sentences until a chunk has about CHUNK_WORDS words. Each chunk
+    starts with the last sentence of the chunk before it (the overlap)."""
+    chunks, current, new_words = [], [], 0
+    for sentence in split_into_sentences(re.sub(r"\s+", " ", text).strip()):
         current.append(sentence)
-        if len(" ".join(current).split()) >= CHUNK_WORDS:
+        new_words += len(sentence.split())
+        if new_words >= CHUNK_WORDS:
             chunks.append(" ".join(current))
-            current = []
-    if current:
-        chunks.append(" ".join(current))
+            current = [sentence] if len(sentence.split()) <= OVERLAP_WORDS else []
+            new_words = 0
 
-    # Ignore tiny chunks (headings, page numbers) that cannot make a good question
-    return [c for c in chunks if len(c.split()) >= 25]
+    # The words left over at the end
+    if new_words >= MIN_CHUNK_WORDS:
+        chunks.append(" ".join(current))
+    elif new_words and chunks:
+        # Too short for its own chunk: add it to the last one (without the overlap)
+        chunks[-1] += " " + " ".join(current[1:] if len(" ".join(current).split()) > new_words else current)
+    return chunks
