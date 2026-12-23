@@ -8,5 +8,5 @@ bcrypt
 pyjwt
 numpy
 onnxruntime
-tokenizers
+tokenizers<1   # version 1 changed how it is used
 httpx   # only needed to run the unit tests (FastAPI TestClient)

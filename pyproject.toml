@@ -14,7 +14,7 @@ dependencies = [
     "pyjwt",
     "numpy",
     "onnxruntime",
-    "tokenizers",
+    "tokenizers<1",       # version 1 changed how it is used (embeddings.py needs 0.x)
 ]
 
 [tool.vercel]
