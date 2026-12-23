@@ -192,10 +192,12 @@ def prepare_database():
     # 3a. Check that MongoDB is running
     try:
         admin = user_repo.find_admin()
-    except Exception:
+    except Exception as error:
         if config.ON_VERCEL:
-            print("*** Cannot connect to MongoDB Atlas. Check MONGO_URL in the Vercel settings and "
-                  "that Atlas allows 0.0.0.0/0 under Network Access. ***")
+            # The reason, e.g. "bad auth : authentication failed" (it never contains the password)
+            reason = str(error).split(", full error")[0][:300]
+            print(f"*** Cannot connect to MongoDB Atlas ({type(error).__name__}: {reason}). Check MONGO_URL "
+                  "in the Vercel settings and that Atlas allows 0.0.0.0/0 under Network Access. ***")
         else:
             print("\n*** Cannot connect to MongoDB at mongodb://localhost:27017 ***")
             print("*** Start the MongoDB service on your laptop, then run the server again. ***\n")
